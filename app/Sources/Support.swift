@@ -22,6 +22,18 @@ enum Haptics {
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
+    /// A choice was made: one of several answers, a step of the walkthrough.
+    static func tick() {
+        if !enabled { return }
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+
+    /// Something closed with a click: the padlock of an encrypted connection.
+    static func snap() {
+        if !enabled { return }
+        UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
+    }
+
     /// Something went through: a barcode was taken.
     static func success() {
         if !enabled { return }

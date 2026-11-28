@@ -16,7 +16,7 @@ enum ToolKind: String {
 
     var icon: String {
         switch self {
-        case .sql: return "tablecells"
+        case .sql: return "cylinder.split.1x2"
         case .files: return "folder"
         }
     }
@@ -97,6 +97,7 @@ struct ToolSignOnSheet: View {
 /// The tool of a target, full screen.
 struct ToolHost: View {
     let target: ToolTarget
+    private static let sampleNames = ["grid": "orders.csv", "dump": "libmain.a", "cl": "NIGHTLY.clle"]
 
     var body: some View {
         switch target.kind {
@@ -106,7 +107,7 @@ struct ToolHost: View {
             if target.sample.isEmpty {
                 FilesView(target: target)
             } else {
-                FileViewer(name: target.sample == "grid" ? "orders.csv" : (target.sample == "dump" ? "libmain.a" : "ORDCHK.rpgle"),
+                FileViewer(name: ToolHost.sampleNames[target.sample] ?? "ORDCHK.rpgle",
                            source: FileSource.sample(target.sample))
             }
         }
@@ -160,8 +161,12 @@ struct ScriptResult: Identifiable {
         more = wire.more
     }
 
+    var failed: Bool {
+        return kind == "error"
+    }
+
     var summary: String {
-        let time = "  (\(elapsedMs) ms)"
+        let time = ", \(elapsedMs) ms"
         switch kind {
         case "rows":
             return (rows.count == 1 ? "1 row" : "\(rows.count) rows") + (more ? ", more available" : "") + time
@@ -191,6 +196,17 @@ struct ScriptResult: Identifiable {
     }
 }
 
+/// One entry of the console: a statement that ran, when, and what came of it.
+struct ConsoleEntry: Identifiable {
+    let id = UUID()
+    let number: Int
+    let at: Date
+    let statement: String
+    let summary: String
+    let messages: [String]
+    let failed: Bool
+}
+
 /// One statement of the script, as the Go core splits it.
 struct ScriptStatement: Decodable, Identifiable {
     let text: String
@@ -205,57 +221,56 @@ struct ScriptStatement: Decodable, Identifiable {
     }
 }
 
-/// A script and its results for one connection. The calls into the core block, so they run
-/// on a queue of their own; published values change on the main thread.
+/// A script and what it produced for one connection: a console that lists every statement
+/// that ran, and a grid for each one that gave rows. The calls into the core block, so
+/// they run on a queue of their own; published values change on the main thread.
 final class ScriptModel: ObservableObject {
-    @Published var text: String {
-        didSet { UserDefaults.standard.set(text, forKey: key) }
-    }
-    /// One result for each statement that ran, the oldest first: the tabs under the script.
+    @Published var text = ""
+    /// Every statement that ran, the oldest first.
+    @Published var console: [ConsoleEntry] = []
+    /// The statements that gave rows, the oldest first: the tabs beside the console.
     @Published var results: [ScriptResult] = []
-    /// The result whose tab is open.
+    /// The result whose tab is open; nil is the console.
     @Published var selected: UUID?
     @Published var running = false
     @Published var status = "Ready"
 
     let title: String
     private let script: MobileScript?
-    private let key: String
+    private let history: ScriptHistory?
     private let queue = DispatchQueue(label: "tn5250.script")
     private var counter = 0
-    /// Older results go when there are more than this many.
+    /// Older grids go when there are more than this many.
     private static let keep = 30
-    /// The line earlier versions put on top of a new script; it is a hint now, not text.
-    private static let oldHint = "-- SQL, CL: commands and QSH: lines. End a statement with ;\n"
-    private static let oldSample = "SELECT CURRENT SERVER, CURRENT USER, CURRENT TIMESTAMP FROM SYSIBM.SYSDUMMY1;\n"
+    private static let keepConsole = 300
 
     init(target: ToolTarget) {
         let p = target.profile
         title = p.title
-        let storeKey = "script." + p.id.uuidString
-        key = storeKey
         if !target.sample.isEmpty {
             // Pictures of a test run: a script and results that come from no host.
             script = nil
-            text = "SELECT ORDNO, CUSTOMER, ITEM, QTY, PRICE FROM SALES.ORDERS\n  WHERE SHIPDATE IS NULL ORDER BY ORDNO;\nCL: CHKOBJ OBJ(SALES/ORDERS) OBJTYPE(*FILE);\n"
-            results = ScriptModel.sampleResults()
-            counter = results.count
+            history = nil
+            text = "SELECT ORDNO, CUSTOMER, ITEM, QTY, PRICE FROM SALES.ORDERS\n  WHERE SHIPDATE IS NULL ORDER BY ORDNO; -- open orders\nCL: CHKOBJ OBJ(SALES/ORDERS) OBJTYPE(*FILE);\nSELECT COUNT(*) AS ORDERS, 'open' AS STATE FROM SALES.ORDERS;\n"
+            for result in ScriptModel.sampleResults() {
+                counter += 1
+                var numbered = result
+                numbered.number = counter
+                note(numbered)
+                if numbered.hasGrid { results.append(numbered) }
+            }
             selected = results.first?.id
             status = "Ready  -  job 123456/QUSER/QZRCSRVS"
             return
         }
-        var saved = UserDefaults.standard.string(forKey: storeKey) ?? ""
-        if saved.hasPrefix(ScriptModel.oldHint) {
-            saved = String(saved.dropFirst(ScriptModel.oldHint.count))
-            if saved == ScriptModel.oldSample { saved = "" }
-        }
-        text = saved
+        // Earlier versions kept the last script; it starts empty now and History has the rest.
+        UserDefaults.standard.removeObject(forKey: "script." + p.id.uuidString)
+        history = ScriptHistory.shared
         script = MobileNewScript(p.host, 0, p.tls, p.trustAnyCertificate, target.user, target.password)
     }
 
     private static func sampleResults() -> [ScriptResult] {
         var rows = ScriptResult(statement: "SELECT ORDNO, CUSTOMER, ITEM, QTY, PRICE FROM SALES.ORDERS\n  WHERE SHIPDATE IS NULL ORDER BY ORDNO")
-        rows.number = 1
         rows.kind = "rows"
         rows.columns = ["ORDNO", "CUSTOMER", "ITEM", "QTY", "PRICE", "SHIPDATE"]
         rows.rows = (1...60).map { n -> [String?] in
@@ -265,34 +280,64 @@ final class ScriptModel: ObservableObject {
         rows.more = true
         rows.elapsedMs = 38
         var command = ScriptResult(statement: "CL: CHKOBJ OBJ(SALES/ORDERS) OBJTYPE(*FILE)")
-        command.number = 2
         command.elapsedMs = 12
+        var count = ScriptResult(statement: "SELECT COUNT(*) AS ORDERS, 'open' AS STATE FROM SALES.ORDERS")
+        count.kind = "rows"
+        count.columns = ["ORDERS", "STATE"]
+        count.rows = [["60", "open"]]
+        count.elapsedMs = 9
         var failed = ScriptResult(statement: "SELECT * FROM SALES.ORDRES")
-        failed.number = 3
         failed.kind = "error"
         failed.messages = ["SQL0204  ORDRES in SALES type *FILE not found."]
-        return [rows, command, failed]
+        return [rows, command, count, failed]
     }
 
-    /// The result of the open tab.
+    /// The result of the open tab; nil while the console is open.
     var current: ScriptResult? {
-        return results.first(where: { $0.id == selected }) ?? results.last
+        guard let id = selected else { return nil }
+        return results.first(where: { $0.id == id })
     }
 
-    /// The statements of the script as it is now.
-    var statements: [ScriptStatement] {
+    /// The statements of a text.
+    func statements(of text: String) -> [ScriptStatement] {
         guard let script = script, let data = script.statements(text).data(using: .utf8) else { return [] }
         return (try? JSONDecoder().decode([ScriptStatement].self, from: data)) ?? []
     }
 
-    /// Puts an example at the end of the script, on a line of its own.
-    func insert(_ example: String) {
-        var next = text
-        if !next.isEmpty && !next.hasSuffix("\n") { next += "\n" }
-        text = next + example + "\n"
+    /// The statements of the script as it is now.
+    var statements: [ScriptStatement] {
+        return statements(of: text)
     }
 
-    /// Runs statements in order and stops at the first one the host refuses.
+    /// Puts a statement at the end of the script, on a line of its own.
+    func insert(_ statement: String) {
+        var next = text
+        if !next.isEmpty && !next.hasSuffix("\n") { next += "\n" }
+        var added = statement.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !added.hasSuffix(";") { added += ";" }
+        text = next + added + "\n"
+    }
+
+    /// The console as text, for the clipboard.
+    var consoleText: String {
+        return console.map { entry -> String in
+            ([entry.statement, entry.summary] + entry.messages).joined(separator: "\n")
+        }.joined(separator: "\n\n")
+    }
+
+    /// Lists a statement that ran in the console and in the history.
+    private func note(_ result: ScriptResult) {
+        console.append(ConsoleEntry(number: result.number, at: Date(), statement: result.statement,
+                                    summary: result.summary, messages: result.messages, failed: result.failed))
+        if console.count > ScriptModel.keepConsole {
+            console.removeFirst(console.count - ScriptModel.keepConsole)
+        }
+        let outcome = result.failed ? (result.messages.first ?? "Failed") : result.summary
+        history?.add(text: result.statement, system: title, outcome: outcome, failed: result.failed)
+    }
+
+    /// Runs statements in order and stops at the first one the host refuses. A statement
+    /// that gives rows opens a tab; the console shows when one fails or none gave rows.
     func run(_ list: [ScriptStatement]) {
         guard !running, let script = script, !list.isEmpty else { return }
         running = true
@@ -302,6 +347,7 @@ final class ScriptModel: ObservableObject {
         queue.async {
             var failed = false
             var done = 0
+            var grids = 0
             for statement in list {
                 var result = ScriptResult(statement: statement.text)
                 do {
@@ -314,27 +360,36 @@ final class ScriptModel: ObservableObject {
                     result.kind = "error"
                     result.messages = [error.localizedDescription]
                 }
-                failed = result.kind == "error"
+                failed = result.failed
                 done += 1
+                if result.hasGrid { grids += 1 }
                 DispatchQueue.main.sync {
                     self.counter += 1
                     result.number = self.counter
                     for index in self.results.indices { self.results[index].more = false }
-                    self.results.append(result)
-                    if self.results.count > ScriptModel.keep {
-                        self.results.removeFirst(self.results.count - ScriptModel.keep)
+                    self.note(result)
+                    if result.hasGrid {
+                        self.results.append(result)
+                        if self.results.count > ScriptModel.keep {
+                            self.results.removeFirst(self.results.count - ScriptModel.keep)
+                        }
+                        self.selected = result.id
+                    } else if result.failed {
+                        self.selected = nil
                     }
-                    // The tab of the newest result opens: the last one, or the one that failed.
-                    self.selected = result.id
                 }
                 if failed { break }
             }
             let job = script.job()
+            let total = grids
+            let stopped = failed
+            let ran = done
             DispatchQueue.main.async {
                 self.running = false
-                if failed {
-                    self.status = done < list.count ? "Stopped at a failed statement (\(done) of \(list.count))" : "Failed"
+                if stopped {
+                    self.status = ran < list.count ? "Stopped at a failed statement (\(ran) of \(list.count))" : "Failed"
                 } else {
+                    if total == 0 { self.selected = nil }
                     self.status = job.isEmpty ? "Ready" : "Ready  -  job " + job
                 }
             }
@@ -364,7 +419,10 @@ final class ScriptModel: ObservableObject {
                     self.results[index].apply(json, append: true)
                 } else {
                     self.results[index].more = false
-                    self.results[index].messages.append(failure)
+                    self.console.append(ConsoleEntry(number: self.results[index].number, at: Date(),
+                                                     statement: "More rows of " + self.results[index].tabLabel,
+                                                     summary: "Failed", messages: [failure], failed: true))
+                    self.status = "The next rows could not be fetched; see the console"
                 }
             }
         }
@@ -379,8 +437,10 @@ final class ScriptModel: ObservableObject {
         }
     }
 
+    /// Empties the console and closes every tab.
     func clear() {
         results = []
+        console = []
         selected = nil
     }
 
@@ -394,261 +454,183 @@ final class ScriptModel: ObservableObject {
     }
 }
 
+/// Run SQL Scripts: a row of keys on top, the script, a bar with the console and a tab for
+/// each result, and under it the console or the grid of the open tab. Running rolls the
+/// script up so the results have the screen; the bar pulls it down again.
 struct ScriptView: View {
     @StateObject private var model: ScriptModel
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("grid.fontSize") private var gridSize = 13.0
     @State private var showExamples = false
+    @State private var showHistory: Bool
+    /// The script is rolled up under the bar.
+    @State private var folded = false
+    /// The script has the keyboard.
+    @State private var typing = false
+    @State private var selection: GridCell?
+    @State private var shared: SharedFile?
+    @State private var proxy = CodeEditorProxy()
+    private let history: ScriptHistory
+
+    /// The keys on top of the keyboard: what SQL needs and a phone keyboard hides.
+    private static let keys = ["Tab", "*", "'", "(", ")", ",", "=", ";", ".", "_", "%", "<", ">", "\u{2190}", "\u{2192}"]
+    private static let headerHeight: CGFloat = 46
+    private static let barHeight: CGFloat = 42
 
     init(target: ToolTarget) {
         _model = StateObject(wrappedValue: ScriptModel(target: target))
+        _showHistory = State(initialValue: target.sample == "history")
+        history = target.sample.isEmpty ? ScriptHistory.shared : ScriptHistory.samples
     }
 
     var body: some View {
-        NavigationStack {
-            GeometryReader { geo in
-                VStack(spacing: 0) {
-                    editor
-                        .frame(height: min(max(geo.size.height * 0.3, 96), 260))
-                    controls
-                    if model.results.isEmpty {
-                        Text("Results appear here, a tab for each statement.")
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                            .padding(20)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    } else {
-                        tabs
-                        if let result = model.current {
-                            ResultPane(result: result, running: model.running, fontSize: $gridSize,
-                                       note: { model.status = $0 }, more: { model.fetchMore(result.id) })
-                                .id(result.id)
-                        }
-                    }
-                    Text(verbatim: model.status)
-                        .font(.system(size: 12, design: .monospaced))
-                        .foregroundColor(.secondary)
-                        .lineLimit(1)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 5)
-                        .background(AppColors.bar)
-                }
-            }
-            .background(AppColors.page.ignoresSafeArea())
-            .navigationTitle(Text(verbatim: "SQL  -  " + model.title))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") {
-                        model.close()
-                        dismiss()
-                    }
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        showExamples = true
-                    } label: {
-                        Image(systemName: "info.circle")
-                    }
-                    .accessibilityLabel("Examples")
-                    .popover(isPresented: $showExamples) {
-                        ScriptExamples { example in
-                            model.insert(example)
-                            showExamples = false
-                        }
-                    }
-                }
+        GeometryReader { geo in
+            VStack(spacing: 0) {
+                header
+                editor
+                    .frame(height: editorHeight(geo.size.height))
+                    .clipped()
+                    .opacity(folded ? 0 : 1)
+                    .rotation3DEffect(.degrees(folded && !reduceMotion ? -70 : 0), axis: (x: 1, y: 0, z: 0),
+                                      anchor: .top, perspective: 0.5)
+                    .allowsHitTesting(!folded)
+                bar
+                pane
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                statusLine
             }
         }
-    }
-
-    /// The script. An empty one shows a hint in grey that is not part of the text.
-    private var editor: some View {
-        ZStack(alignment: .topLeading) {
-            TextEditor(text: $model.text)
-                .font(.system(size: 15, design: .monospaced))
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .scrollContentBackground(.hidden)
-                .background(Color(white: 0.10))
-            if model.text.isEmpty {
-                Text("SQL, CL: and QSH: statements, each ended with a semicolon. The i on top has examples.")
-                    .font(.system(size: 15, design: .monospaced))
-                    .foregroundColor(Color(white: 0.42))
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 8)
-                    .allowsHitTesting(false)
-            }
-        }
-    }
-
-    private var controls: some View {
-        HStack(spacing: 10) {
-            // One key runs the script and, while it runs, stops it: the row keeps its width.
-            if model.running {
-                Button(role: .destructive) {
-                    model.stop()
-                } label: {
-                    Label("Stop", systemImage: "stop.fill")
-                        .fixedSize()
-                }
-                .buttonStyle(.borderedProminent)
-            } else {
-                Button {
-                    model.run(model.statements)
-                } label: {
-                    Label("Run all", systemImage: "play.fill")
-                        .fixedSize()
-                }
-                .buttonStyle(.borderedProminent)
-            }
-            Menu {
-                ForEach(model.statements) { statement in
-                    Button(statement.label) { model.run([statement]) }
-                }
-            } label: {
-                Label("Run one", systemImage: "play")
-                    .fixedSize()
-            }
-            .buttonStyle(.bordered)
-            .disabled(model.running)
-            if model.running {
-                ProgressView()
-            }
-            Spacer(minLength: 0)
-            Button("Clear") { model.clear() }
-                .fixedSize()
-                .disabled(model.results.isEmpty || model.running)
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(AppColors.bar)
-    }
-
-    /// A tab for each result; the newest one comes into view.
-    private var tabs: some View {
-        ScrollViewReader { proxy in
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(model.results) { result in
-                        ResultTab(result: result, selected: result.id == model.current?.id,
-                                  select: { model.selected = result.id }, close: { model.close(result.id) })
-                            .id(result.id)
-                    }
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-            }
-            .background(Color(white: 0.05))
-            .onChange(of: model.selected) { id in
-                if let id = id {
-                    withAnimation { proxy.scrollTo(id, anchor: .trailing) }
-                }
-            }
-        }
-    }
-}
-
-/// The tab of one result: its number, the start of its statement, and a key to close it.
-struct ResultTab: View {
-    let result: ScriptResult
-    let selected: Bool
-    let select: () -> Void
-    let close: () -> Void
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Text(verbatim: "\(result.number)")
-                .font(.system(size: 12, weight: .bold, design: .monospaced))
-                .padding(.horizontal, 5)
-                .padding(.vertical, 1)
-                .background(result.kind == "error" ? Color.red.opacity(0.75) : Color(white: selected ? 0.5 : 0.3))
-                .cornerRadius(4)
-            Text(verbatim: result.tabLabel)
-                .font(.system(size: 13, weight: selected ? .semibold : .regular, design: .monospaced))
-                .lineLimit(1)
-            Button(action: close) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .bold))
-                    .frame(width: 24, height: 24)
-            }
-            .foregroundColor(Color(white: 0.7))
-            .accessibilityLabel("Close this result")
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 4)
-        .padding(.vertical, 4)
-        .background(selected ? Color(white: 0.28) : Color(white: 0.14))
-        .foregroundColor(.white)
-        .cornerRadius(8)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: select)
-    }
-}
-
-/// One result: the statement, what it did, its messages, and its rows as a grid with the
-/// keys to copy them and to hand them on as a file.
-struct ResultPane: View {
-    let result: ScriptResult
-    let running: Bool
-    @Binding var fontSize: Double
-    /// A word for the status line ("Copied 1 cell").
-    let note: (String) -> Void
-    let more: () -> Void
-    @State private var selection: GridCell?
-    @State private var shared: SharedFile?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            summary
-            if result.hasGrid {
-                actions
-                if let at = selection {
-                    cellLine(at)
-                }
-                DataGrid(columns: result.columns, rowCount: result.rows.count, cell: result.cell,
-                         selection: $selection, fontSize: $fontSize)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(AppColors.page.ignoresSafeArea())
+        .onChange(of: model.selected) { _ in selection = nil }
         .sheet(item: $shared) { file in
             ActivityView(items: [file.url])
         }
+        .sheet(isPresented: $showHistory) {
+            ScriptHistoryView(store: history, system: model.title,
+                              use: { statement in use(statement, run: false) },
+                              run: { statement in use(statement, run: true) })
+        }
     }
 
-    private var summary: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(verbatim: result.statement)
-                .font(.system(size: 12, design: .monospaced))
-                .foregroundColor(.secondary)
-                .lineLimit(2)
-            Text(verbatim: result.summary)
-                .font(.subheadline.weight(.semibold))
-                .foregroundColor(result.kind == "error" ? .red : .primary)
-            if !result.messages.isEmpty {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 3) {
-                        ForEach(Array(result.messages.enumerated()), id: \.offset) { item in
-                            Text(verbatim: item.element)
-                                .font(.system(size: 12, design: .monospaced))
-                                .foregroundColor(result.kind == "error" ? .red : .secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .textSelection(.enabled)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+    /// How high the script stands: nothing while it is rolled up, nearly all there is while
+    /// it is typed in, and a third of the screen beside results.
+    private func editorHeight(_ total: CGFloat) -> CGFloat {
+        if folded { return 0 }
+        let rest = total - ScriptView.headerHeight - ScriptView.barHeight - 26
+        if typing { return max(rest - 64, 90) }
+        if model.console.isEmpty { return max(rest * 0.5, 120) }
+        return min(max(rest * 0.34, 96), 300)
+    }
+
+    private func setFolded(_ on: Bool) {
+        if on == folded { return }
+        if on { proxy.endEditing() }
+        if reduceMotion {
+            folded = on
+        } else {
+            withAnimation(.spring(response: 0.36, dampingFraction: 0.86)) { folded = on }
+        }
+    }
+
+    // MARK: the keys on top
+
+    private var header: some View {
+        HStack(spacing: 0) {
+            Button {
+                model.close()
+                dismiss()
+            } label: {
+                keyImage("xmark")
+            }
+            .accessibilityLabel("Close")
+            if sizeClass == .regular {
+                Text(verbatim: "SQL  -  " + model.title)
+                    .font(.headline)
+                    .lineLimit(1)
+                    .padding(.leading, 6)
+            }
+            Spacer(minLength: 0)
+            if model.running {
+                ProgressView()
+                    .padding(.horizontal, 8)
+                Button {
+                    model.stop()
+                } label: {
+                    keyImage("stop.fill")
                 }
-                .frame(maxHeight: result.hasGrid ? 52 : .infinity)
+                .tint(.red)
+                .accessibilityLabel("Stop")
+            } else {
+                runOneKey
+                Button {
+                    run(model.statements)
+                } label: {
+                    keyImage("forward.fill")
+                }
+                .accessibilityLabel("Run all")
+            }
+            copyKey
+            Button {
+                export()
+            } label: {
+                keyImage("square.and.arrow.up")
+            }
+            .disabled(model.current == nil)
+            .accessibilityLabel("Export the rows")
+            Button {
+                proxy.endEditing()
+                showHistory = true
+            } label: {
+                keyImage("clock.arrow.circlepath")
+            }
+            .accessibilityLabel("History")
+            moreKey
+            Button {
+                showExamples = true
+            } label: {
+                keyImage("info.circle")
+            }
+            .accessibilityLabel("Examples")
+            .popover(isPresented: $showExamples) {
+                ScriptExamples { example in
+                    model.insert(example)
+                    showExamples = false
+                    setFolded(false)
+                }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 4)
+        .frame(height: ScriptView.headerHeight)
+        .background(AppColors.bar)
     }
 
-    private var actions: some View {
-        HStack(spacing: 10) {
-            Menu {
+    private func keyImage(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 18, weight: .medium))
+            .frame(width: 38, height: 42)
+            .contentShape(Rectangle())
+    }
+
+    /// Run: the statement the cursor is in, or the selected text. Held down it lists the
+    /// statements to pick one.
+    private var runOneKey: some View {
+        Menu {
+            ForEach(model.statements) { statement in
+                Button(statement.label) { run([statement]) }
+            }
+        } label: {
+            keyImage("play.fill")
+        } primaryAction: {
+            runAtCursor()
+        }
+        .accessibilityLabel("Run the statement at the cursor")
+    }
+
+    private var copyKey: some View {
+        Menu {
+            if let result = model.current {
                 Button("The cell") {
                     if let at = selection { copy(result.cell(at.row, at.col) ?? "", "1 cell") }
                 }
@@ -669,39 +651,328 @@ struct ResultPane: View {
                 Divider()
                 Button("All rows, to paste into a spreadsheet") {
                     copy(GridText.tabbed(columns: result.columns, columnCount: result.columns.count,
-                                         rowCount: result.rows.count, cell: result.cell), rowsText)
+                                         rowCount: result.rows.count, cell: result.cell), rowsText(result))
                 }
                 Button("All rows, as CSV") {
-                    copy(GridText.csv(columns: result.columns, rowCount: result.rows.count, cell: result.cell), rowsText)
+                    copy(GridText.csv(columns: result.columns, rowCount: result.rows.count, cell: result.cell), rowsText(result))
                 }
-            } label: {
-                Label("Copy", systemImage: "doc.on.doc")
-                    .fixedSize()
+            } else {
+                Button("The console") { copy(model.consoleText, "the console") }
+                    .disabled(model.console.isEmpty)
             }
-            .buttonStyle(.bordered)
-            Button {
-                export()
-            } label: {
-                Label("Export", systemImage: "square.and.arrow.up")
-                    .fixedSize()
-            }
-            .buttonStyle(.bordered)
-            if result.more {
-                Button(action: more) {
-                    Text("More rows")
-                        .fixedSize()
-                }
-                .buttonStyle(.bordered)
-                .disabled(running)
-            }
-            Spacer(minLength: 0)
+        } label: {
+            keyImage("doc.on.doc")
         }
-        .padding(.horizontal, 12)
-        .padding(.bottom, 7)
+        .accessibilityLabel("Copy")
     }
 
-    private var rowsText: String {
+    private var moreKey: some View {
+        Menu {
+            Button {
+                model.clear()
+            } label: {
+                Label("Clear the console and the tabs", systemImage: "trash")
+            }
+            .disabled(model.console.isEmpty || model.running)
+            Button {
+                model.text = ""
+                setFolded(false)
+            } label: {
+                Label("Empty the script", systemImage: "delete.left")
+            }
+            .disabled(model.text.isEmpty)
+            Button {
+                if let pasted = UIPasteboard.general.string, !pasted.isEmpty {
+                    model.insert(pasted)
+                    setFolded(false)
+                }
+            } label: {
+                Label("Paste a statement", systemImage: "doc.on.clipboard")
+            }
+        } label: {
+            keyImage("ellipsis.circle")
+        }
+        .accessibilityLabel("More")
+    }
+
+    // MARK: the script
+
+    /// The script. An empty one shows a hint in grey that is not part of the text.
+    private var editor: some View {
+        ZStack(alignment: .topLeading) {
+            CodeEditor(text: $model.text, language: "sql", fontSize: 16, monospaced: false,
+                       keys: ScriptView.keys, proxy: proxy, onFocus: { on in focusChanged(on) })
+            if model.text.isEmpty {
+                Text("SQL, CL: and QSH: statements, each ended with a semicolon.")
+                    .font(.system(size: 16))
+                    .foregroundColor(Color(white: 0.42))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 8)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func focusChanged(_ on: Bool) {
+        typing = on
+        if on && folded { setFolded(false) }
+    }
+
+    // MARK: the bar between the script and what it produced
+
+    private var bar: some View {
+        HStack(spacing: 0) {
+            Button {
+                setFolded(!folded)
+            } label: {
+                Image(systemName: folded ? "chevron.down" : "chevron.up")
+                    .font(.system(size: 14, weight: .bold))
+                    .frame(width: 40, height: ScriptView.barHeight)
+                    .contentShape(Rectangle())
+            }
+            .foregroundColor(Color(white: 0.75))
+            .accessibilityLabel(folded ? "Show the script" : "Hide the script")
+            tabs
+        }
+        .frame(height: ScriptView.barHeight)
+        .background(Color(white: 0.05))
+        // Pulled down the bar shows the script, pushed up it rolls it away.
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 14)
+                .onEnded { value in
+                    let down = value.translation.height
+                    if abs(down) < abs(value.translation.width) { return }
+                    if down > 22 {
+                        setFolded(false)
+                    } else if down < -22 {
+                        setFolded(true)
+                    }
+                }
+        )
+    }
+
+    /// The console and a tab for each result; the newest one comes into view.
+    private var tabs: some View {
+        ScrollViewReader { reader in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ConsoleTab(selected: model.current == nil, failed: model.console.last?.failed ?? false,
+                               count: model.console.count)
+                        .onTapGesture { model.selected = nil }
+                        .id("console")
+                    ForEach(model.results) { result in
+                        ResultTab(result: result, selected: result.id == model.current?.id,
+                                  select: { model.selected = result.id }, close: { model.close(result.id) })
+                            .id(result.id)
+                    }
+                }
+                .padding(.trailing, 8)
+                .padding(.vertical, 5)
+            }
+            .onChange(of: model.selected) { id in
+                withAnimation {
+                    if let id = id {
+                        reader.scrollTo(id, anchor: .trailing)
+                    } else {
+                        reader.scrollTo("console", anchor: .leading)
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var pane: some View {
+        if let result = model.current {
+            ResultPane(result: result, running: model.running, fontSize: $gridSize, selection: $selection,
+                       more: { model.fetchMore(result.id) }, scrolled: { top in gridScrolled(top) })
+                .id(result.id)
+        } else {
+            ConsoleView(entries: model.console)
+        }
+    }
+
+    /// The rows were pushed up: the script makes room for them.
+    private func gridScrolled(_ top: CGFloat) {
+        if top < -28 && !folded && !typing {
+            setFolded(true)
+        }
+    }
+
+    private var statusLine: some View {
+        Text(verbatim: model.title + "  -  " + model.status)
+            .font(.system(size: 12))
+            .foregroundColor(.secondary)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            .background(AppColors.bar)
+    }
+
+    // MARK: what the keys do
+
+    /// Runs statements: the keyboard goes, the script rolls up, the results have the screen.
+    private func run(_ list: [ScriptStatement]) {
+        if list.isEmpty {
+            model.status = "There is no statement to run"
+            return
+        }
+        proxy.endEditing()
+        setFolded(true)
+        model.run(list)
+    }
+
+    private func runAtCursor() {
+        let picked = proxy.selectedText
+        if !picked.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            run(model.statements(of: picked))
+            return
+        }
+        let list = model.statements
+        let line = proxy.cursorLine
+        if let at = list.last(where: { $0.line <= line }) ?? list.first {
+            run([at])
+        } else {
+            run([])
+        }
+    }
+
+    /// A statement of the history or of the examples goes into the script.
+    private func use(_ statement: String, run now: Bool) {
+        model.insert(statement)
+        if now {
+            // The sheet closes first; the run starts when it is gone.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+                run(model.statements(of: statement))
+            }
+        } else {
+            setFolded(false)
+        }
+    }
+
+    private func rowsText(_ result: ScriptResult) -> String {
         return result.rows.count == 1 ? "1 row" : "\(result.rows.count) rows"
+    }
+
+    private func copy(_ text: String, _ what: String) {
+        UIPasteboard.general.string = text
+        model.status = "Copied " + what
+    }
+
+    /// Hands the rows of the open tab on as a CSV file: Save to Files, AirDrop, Mail and the like.
+    private func export() {
+        guard let result = model.current else { return }
+        let text = GridText.csv(columns: result.columns, rowCount: result.rows.count, cell: result.cell)
+        if let url = GridText.file(named: "result-\(result.number).csv", text: text) {
+            shared = SharedFile(url: url)
+        } else {
+            model.status = "The file could not be written"
+        }
+    }
+}
+
+/// The tab of the console. A red dot says the newest statement failed.
+struct ConsoleTab: View {
+    let selected: Bool
+    let failed: Bool
+    let count: Int
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "terminal")
+                .font(.system(size: 12, weight: .semibold))
+            Text("Console")
+                .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                .lineLimit(1)
+            if failed && !selected {
+                Circle()
+                    .fill(Color.red)
+                    .frame(width: 7, height: 7)
+            }
+        }
+        .padding(.horizontal, 10)
+        .frame(height: 32)
+        .background(selected ? Color(white: 0.28) : Color(white: 0.14))
+        .foregroundColor(.white)
+        .cornerRadius(8)
+        .contentShape(Rectangle())
+        .accessibilityLabel("Console, \(count) statements")
+    }
+}
+
+/// The tab of one result: its number, the start of its statement, and a key to close it.
+struct ResultTab: View {
+    let result: ScriptResult
+    let selected: Bool
+    let select: () -> Void
+    let close: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(verbatim: "\(result.number)")
+                .font(.system(size: 12, weight: .bold))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(Color(white: selected ? 0.5 : 0.3))
+                .cornerRadius(4)
+            Text(verbatim: result.tabLabel)
+                .font(.system(size: 13, weight: selected ? .semibold : .regular))
+                .lineLimit(1)
+            Button(action: close) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .frame(width: 24, height: 24)
+            }
+            .foregroundColor(Color(white: 0.7))
+            .accessibilityLabel("Close this result")
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .frame(height: 32)
+        .background(selected ? Color(white: 0.28) : Color(white: 0.14))
+        .foregroundColor(.white)
+        .cornerRadius(8)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: select)
+    }
+}
+
+/// The rows of one result: one line that says how many, then the grid.
+struct ResultPane: View {
+    let result: ScriptResult
+    let running: Bool
+    @Binding var fontSize: Double
+    @Binding var selection: GridCell?
+    let more: () -> Void
+    /// How far the rows are pushed up (negative), for the script to make room.
+    let scrolled: (CGFloat) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 10) {
+                Text(verbatim: result.summary)
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if result.more {
+                    Button(action: more) {
+                        Text("More rows")
+                            .font(.footnote.weight(.semibold))
+                            .fixedSize()
+                    }
+                    .disabled(running)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 5)
+            if let at = selection {
+                cellLine(at)
+            }
+            DataGrid(columns: result.columns, rowCount: result.rows.count, cell: result.cell,
+                     selection: $selection, fontSize: $fontSize, onScroll: scrolled)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     /// The cell that is picked, with all of its text (the grid cuts long values short).
@@ -709,7 +980,7 @@ struct ResultPane: View {
         let name = at.col < result.columns.count ? result.columns[at.col] : ""
         let value = result.cell(at.row, at.col)
         return Text(verbatim: name + " = " + (value ?? "NULL"))
-            .font(.system(size: 13, design: .monospaced))
+            .font(.system(size: 13))
             .lineLimit(3)
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -717,20 +988,76 @@ struct ResultPane: View {
             .padding(.vertical, 6)
             .background(Color(white: 0.16))
     }
+}
 
-    private func copy(_ text: String, _ what: String) {
-        UIPasteboard.general.string = text
-        note("Copied " + what)
+/// The console: every statement that ran, when, what came of it and what the host said.
+struct ConsoleView: View {
+    let entries: [ConsoleEntry]
+
+    private static let clock: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
+        formatter.timeStyle = .medium
+        return formatter
+    }()
+
+    var body: some View {
+        if entries.isEmpty {
+            Text("What you run is listed here with its time and what the host answered. A statement that gives rows opens a tab of its own beside the console.")
+                .font(.subheadline)
+                .foregroundColor(.secondary)
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        } else {
+            ScrollViewReader { reader in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 12) {
+                        ForEach(entries) { entry in
+                            row(entry)
+                                .id(entry.id)
+                        }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .onAppear {
+                    if let last = entries.last { reader.scrollTo(last.id, anchor: .bottom) }
+                }
+                .onChange(of: entries.count) { _ in
+                    if let last = entries.last {
+                        withAnimation { reader.scrollTo(last.id, anchor: .bottom) }
+                    }
+                }
+            }
+        }
     }
 
-    /// Hands the rows on as a CSV file: Save to Files, AirDrop, Mail and the like.
-    private func export() {
-        let text = GridText.csv(columns: result.columns, rowCount: result.rows.count, cell: result.cell)
-        if let url = GridText.file(named: "result-\(result.number).csv", text: text) {
-            shared = SharedFile(url: url)
-        } else {
-            note("The file could not be written")
+    private func row(_ entry: ConsoleEntry) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Text(verbatim: ConsoleView.clock.string(from: entry.at))
+                    .foregroundColor(.secondary)
+                Text(verbatim: "#\(entry.number)")
+                    .foregroundColor(.secondary)
+                Text(verbatim: entry.summary)
+                    .fontWeight(.semibold)
+                    .foregroundColor(entry.failed ? .red : AppColors.accent)
+            }
+            .font(.system(size: 12))
+            Text(verbatim: entry.statement)
+                .font(.system(size: 14))
+                .lineLimit(6)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            ForEach(Array(entry.messages.enumerated()), id: \.offset) { item in
+                Text(verbatim: item.element)
+                    .font(.system(size: 12, design: .monospaced))
+                    .foregroundColor(entry.failed ? .red : .secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -763,11 +1090,11 @@ struct ScriptExamples: View {
             Example(id: 4, title: "The jobs that use the most processor time",
                     text: "SELECT JOB_NAME, SUBSYSTEM, JOB_STATUS, CPU_TIME FROM TABLE(QSYS2.ACTIVE_JOB_INFO()) ORDER BY CPU_TIME DESC FETCH FIRST 25 ROWS ONLY;"),
         ]),
-        Chapter(id: 1, title: "CL commands", note: "Start the line with CL: to run a command. It runs in a job of its own, not in your 5250 session, and shows its messages. A command that would show a screen (DSP, WRK) has nowhere to show it.", items: [
+        Chapter(id: 1, title: "CL commands", note: "Start the line with CL: to run a command. It runs in a job of its own, not in your 5250 session, and shows its messages in the console. A command that would show a screen (DSP, WRK) has nowhere to show it.", items: [
             Example(id: 5, title: "Is an object there", text: "CL: CHKOBJ OBJ(MYLIB/MYFILE) OBJTYPE(*FILE);"),
             Example(id: 6, title: "Call a program", text: "CL: CALL PGM(MYLIB/MYPGM) PARM('A');"),
         ]),
-        Chapter(id: 2, title: "Qshell and PASE", note: "QSH: runs a Qshell command line, PASE: one of the PASE shell. What they print comes back as messages.", items: [
+        Chapter(id: 2, title: "Qshell and PASE", note: "QSH: runs a Qshell command line, PASE: one of the PASE shell. What they print comes back in the console.", items: [
             Example(id: 7, title: "List a folder", text: "QSH: ls -l /home;"),
             Example(id: 8, title: "A PASE command", text: "PASE: /QOpenSys/usr/bin/uname -a;"),
         ]),
@@ -777,8 +1104,9 @@ struct ScriptExamples: View {
         NavigationStack {
             List {
                 Section {
-                    Text("End every statement with a semicolon. Run all runs them from the top and stops at the first one that fails; Run one runs the one you pick. A line that starts with -- is a comment.")
-                    Text("Each statement gets a tab with its result. Tap a cell to see all of it; Copy and Export are above the grid; two fingers change the size of the type.")
+                    Text("End every statement with a semicolon. The play key runs the statement the cursor is in, or the text you selected; held down it lists the statements. The double play key runs them all from the top and stops at the first one that fails. A line that starts with -- is a comment.")
+                    Text("Running rolls the script up so the results have the screen. Pull the bar with the tabs down to see the script again, push it up to hide it.")
+                    Text("The console lists everything that ran. Each statement that gives rows gets a tab beside it: tap a cell to see all of it, copy and export with the keys on top, two fingers change the size of the type. The clock key has every statement you ran before.")
                 }
                 .font(.subheadline)
                 ForEach(chapters) { chapter in
@@ -792,7 +1120,7 @@ struct ScriptExamples: View {
                                         .font(.subheadline)
                                         .foregroundColor(.primary)
                                     Text(verbatim: item.text)
-                                        .font(.system(size: 12, design: .monospaced))
+                                        .font(.system(size: 12))
                                         .foregroundColor(AppColors.accent)
                                         .multilineTextAlignment(.leading)
                                 }
@@ -1059,7 +1387,8 @@ final class FilesModel: ObservableObject {
         return FileSource(
             read: { [weak self] done in self?.read(path, done: done) },
             sheet: { [weak self] done in self?.readSheet(path, done: done) },
-            write: { [weak self] text, form, done in self?.write(path, text: text, form: form, done: done) })
+            write: { [weak self] text, form, done in self?.write(path, text: text, form: form, done: done) },
+            path: path)
     }
 
     func close() {

@@ -73,7 +73,7 @@ struct RootView: View {
     /// TN5250_AUTOCONNECT=host[:port][,host[:port]] opens a session per entry
     /// (as a 27x132 terminal with TN5250_UITEST_WIDE; TN5250_UITEST_SPLIT shows two of
     /// them side by side); TN5250_UITEST_DEMO=window opens the built-in enhanced screen;
-    /// TN5250_UITEST_TOOL=sql|text|grid|dump opens a tool with a sample (no host).
+    /// TN5250_UITEST_TOOL=sql|history|text|grid|dump opens a tool with a sample (no host).
     private func applyTestHooks() {
         if hooksApplied { return }
         hooksApplied = true
@@ -99,7 +99,7 @@ struct RootView: View {
             profile.host = "demo"
             // The cover comes up when the first screen stands.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-                sessions.tool = ToolTarget(kind: sample == "sql" ? .sql : .files, profile: profile,
+                sessions.tool = ToolTarget(kind: sample == "sql" || sample == "history" ? .sql : .files, profile: profile,
                                            user: "", password: "", sample: sample)
             }
         }
@@ -208,14 +208,14 @@ struct SessionTabs: View {
             Button {
                 sessions.showingHome = true
             } label: {
-                Image(systemName: "square.grid.2x2")
-                    .font(.system(size: 17))
+                Image(systemName: "house.fill")
+                    .font(.system(size: 16))
                     .frame(width: 40, height: 34)
                     .background(Color(white: 0.16))
                     .foregroundColor(.white)
                     .cornerRadius(8)
             }
-            .accessibilityLabel("Connections")
+            .accessibilityLabel("Home")
             if let model = sessions.active {
                 // The tools of the connection in front: they use its host servers.
                 Menu {

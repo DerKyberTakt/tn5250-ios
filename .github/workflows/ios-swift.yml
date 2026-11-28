@@ -106,6 +106,7 @@ jobs:
             shot 3-security 4 SIMCTL_CHILD_TN5250_UITEST_STEP=2
             shot 4-signon 4 SIMCTL_CHILD_TN5250_UITEST_STEP=3
             shot 5-look 4 SIMCTL_CHILD_TN5250_UITEST_STEP=4
+            shot 5b-keys 4 SIMCTL_CHILD_TN5250_UITEST_STEP=6
             shot 6-done 4 SIMCTL_CHILD_TN5250_UITEST_STEP=5
             shot 7-home 4 SIMCTL_CHILD_TN5250_UITEST_SEED=1
             shot 8-editor 5 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_EDITOR=1
@@ -117,7 +118,9 @@ jobs:
             shot 14-window 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=window
             shot 15-split 16 SIMCTL_CHILD_TN5250_AUTOCONNECT=pub400.com:23,pub400.com:23 SIMCTL_CHILD_TN5250_UITEST_SPLIT=1
             shot 16-sql 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=sql
+            shot 16b-sql-history 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=history
             shot 17-file-text 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=text
+            shot 17b-file-cl 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=cl
             shot 18-file-grid 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=grid
             shot 19-file-dump 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=dump
             finish
@@ -126,6 +129,7 @@ jobs:
             shot 1-welcome 8 SIMCTL_CHILD_TN5250_UITEST_STEP=0
             shot 3-security 4 SIMCTL_CHILD_TN5250_UITEST_STEP=2
             shot 5-look 4 SIMCTL_CHILD_TN5250_UITEST_STEP=4
+            shot 5b-keys 4 SIMCTL_CHILD_TN5250_UITEST_STEP=6
             shot 7-home 4 SIMCTL_CHILD_TN5250_UITEST_SEED=1
             shot 7b-home-open 4 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_EXPAND=1
             shot 8-editor 5 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_EDITOR=1
@@ -134,7 +138,9 @@ jobs:
             shot 11-source 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=source
             shot 14-window 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=window
             shot 16-sql 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=sql
+            shot 16b-sql-history 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=history
             shot 17-file-text 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=text
+            shot 17b-file-cl 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=cl
             shot 18-file-grid 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=grid
             finish
           fi

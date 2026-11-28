@@ -1,13 +1,25 @@
 import SwiftUI
 
 /// The first start: a greeting, then one question per page until the first connection and
-/// the defaults exist.
+/// the defaults exist. A little 5250 screen on top shows every answer as it is given.
 struct OnboardingView: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var sessions: SessionManager
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
 
+    /// The numbers are what TN5250_UITEST_STEP takes; they stay as they are. The pages come
+    /// in the order of `order`: the keys page was added later and sits before the last one.
     enum Step: Int, CaseIterable {
-        case welcome, connection, security, signOn, look, done
+        case welcome, connection, security, signOn, look, done, keys
+
+        static let order: [Step] = [.welcome, .connection, .security, .signOn, .look, .keys, .done]
+    }
+
+    /// Where the cursor of the little screen stands.
+    private enum MockField {
+        case host, user, password, message
     }
 
     @State private var step = Step.welcome
@@ -15,11 +27,27 @@ struct OnboardingView: View {
     @State private var portText = "23"
     @State private var password = ""
     @State private var passwordTyped = false
+    /// The pages move to the left on Continue and to the right on Back.
+    @State private var forward = true
+    /// The line the little screen types on the first and on the last page.
+    @State private var typed = ""
+    /// Counts the lines that were started: an older one stops typing.
+    @State private var typeToken = 0
+    /// What the last key of the keys page did.
+    @State private var keyNote = ""
+    /// The field the cursor is in on the keys page (Tab moves it).
+    @State private var keyField = 0
+    @State private var burst = false
+
+    private static let sampleKeys: [String] = ["Enter", "F3", "F12", "Tab", "PgUp", "PgDn"]
 
     var body: some View {
         VStack(spacing: 0) {
             if step != .welcome {
                 progress
+            }
+            if verticalSizeClass != .compact {
+                mock
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
@@ -29,25 +57,40 @@ struct OnboardingView: View {
                 .padding(24)
                 .frame(maxWidth: .infinity)
             }
+            .id(step)
+            .transition(pageTransition)
             footer
         }
         .background(AppColors.page.ignoresSafeArea())
-        .onAppear(perform: applyTestStep)
+        .onAppear(perform: start)
+        .onChange(of: draft.style.theme) { _ in Haptics.tick() }
+        .onChange(of: draft.style.cursor) { _ in Haptics.tick() }
     }
 
     // MARK: frame
 
+    private var position: Int {
+        return Step.order.firstIndex(of: step) ?? 0
+    }
+
     private var progress: some View {
         HStack(spacing: 6) {
-            ForEach(1..<Step.allCases.count, id: \.self) { index in
-                Capsule()
-                    .fill(index <= step.rawValue ? AppColors.accent : Color(white: 0.25))
-                    .frame(height: 4)
+            ForEach(1..<Step.order.count, id: \.self) { index in
+                StepPill(filled: index <= position)
             }
         }
         .frame(maxWidth: 560)
         .padding(.horizontal, 24)
         .padding(.top, 16)
+    }
+
+    private var pageTransition: AnyTransition {
+        if reduceMotion { return AnyTransition.opacity }
+        let enter: Edge = forward ? .trailing : .leading
+        let leave: Edge = forward ? .leading : .trailing
+        return AnyTransition.asymmetric(
+            insertion: AnyTransition.move(edge: enter).combined(with: .opacity),
+            removal: AnyTransition.move(edge: leave).combined(with: .opacity))
     }
 
     private var footer: some View {
@@ -104,9 +147,191 @@ struct OnboardingView: View {
         }
     }
 
+    /// Goes one page on or back: a tick to feel, and the page slides with a spring.
     private func move(_ by: Int) {
-        guard let next = Step(rawValue: step.rawValue + by) else { return }
-        withAnimation(.easeInOut(duration: 0.2)) { step = next }
+        let index = position + by
+        guard index >= 0, index < Step.order.count else { return }
+        let next = Step.order[index]
+        Haptics.tick()
+        // The direction first: the page that leaves has to know it before it moves.
+        forward = by > 0
+        DispatchQueue.main.async {
+            let motion: Animation = reduceMotion ? Animation.easeInOut(duration: 0.2)
+                : Animation.spring(response: 0.42, dampingFraction: 0.84)
+            withAnimation(motion) {
+                step = next
+            }
+            arrived()
+        }
+    }
+
+    /// What a page does when it comes up.
+    private func arrived() {
+        switch step {
+        case .welcome:
+            typeLine("Welcome to TN5250")
+        case .done:
+            Haptics.success()
+            typeLine(greeting)
+            fireBurst()
+        default:
+            typeToken += 1
+            typed = ""
+        }
+    }
+
+    /// Types a line on the little screen; with Reduce Motion (and in a run for pictures)
+    /// it stands there at once.
+    private func typeLine(_ text: String) {
+        typeToken += 1
+        let token = typeToken
+        if reduceMotion || Flair.testRun {
+            typed = text
+            return
+        }
+        typed = ""
+        Flair.typeOut(text, every: 0.045, after: 0.3) { part in
+            if token == typeToken {
+                typed = part
+            }
+        }
+    }
+
+    private func fireBurst() {
+        burst = false
+        if reduceMotion || Flair.testRun {
+            burst = true
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            withAnimation(.easeOut(duration: 0.8)) {
+                burst = true
+            }
+        }
+    }
+
+    private var greeting: String {
+        let user = draft.user.trimmingCharacters(in: .whitespaces).uppercased()
+        if user.isEmpty { return "Setup complete. Ready to connect." }
+        return "Welcome " + String(user.prefix(10)) + ". Ready to connect."
+    }
+
+    // MARK: the little screen
+
+    private var palette: Palette {
+        return Palette.of(draft.style)
+    }
+
+    private func tint(_ index: Int) -> Color {
+        return Color(uiColor: palette.color(index))
+    }
+
+    private var mock: some View {
+        MockScreen(lines: mockLines, background: Color(uiColor: palette.background),
+                   bold: draft.style.boldText, fontSize: sizeClass == .regular ? 14 : 12)
+            .overlay(alignment: .topTrailing) {
+                if step != .welcome {
+                    LockBadge(closed: draft.tls)
+                        .padding(9)
+                }
+            }
+            .overlay {
+                if step == .done && !reduceMotion {
+                    Burst(fired: burst)
+                }
+            }
+            .animation(.easeInOut(duration: 0.25), value: draft.style.theme)
+            .frame(maxWidth: 560)
+            .padding(.horizontal, 24)
+            .padding(.top, 14)
+    }
+
+    /// The field the cursor is in on this page.
+    private var cursorField: MockField {
+        switch step {
+        case .welcome, .done: return .message
+        case .connection: return .host
+        case .signOn: return password.isEmpty ? .user : .password
+        case .keys: return keyField == 0 ? .user : .password
+        default: return .user
+        }
+    }
+
+    /// The cursor in the style that is chosen, when it stands in this field.
+    private func cursor(_ field: MockField) -> [MockSegment] {
+        if field != cursorField { return [] }
+        let glyph: String
+        switch draft.style.cursor {
+        case .block: glyph = Flair.block
+        case .underline: glyph = "_"
+        case .bar: glyph = "|"
+        }
+        return [MockSegment(text: glyph, color: Color(uiColor: palette.cursor))]
+    }
+
+    /// An input field of the little screen: what is typed, the cursor, and the rest of
+    /// its underline.
+    private func field(_ text: String, width: Int, at place: MockField) -> [MockSegment] {
+        let shown = String(text.prefix(width))
+        let mark: [MockSegment] = cursor(place)
+        let rest = max(0, width - shown.count - mark.count)
+        var out: [MockSegment] = [MockSegment(text: shown, color: tint(3))]
+        out += mark
+        out.append(MockSegment(text: String(repeating: "_", count: rest), color: tint(0)))
+        return out
+    }
+
+    private var mockSecurity: String {
+        return (draft.tls ? "TLS" : "Telnet") + "  port " + String(resolvedPort)
+    }
+
+    /// The line at the foot of the little screen: what this page has to say.
+    private var mockMessage: String {
+        switch step {
+        case .welcome, .done:
+            return typed
+        case .connection:
+            let name = draft.name.trimmingCharacters(in: .whitespaces)
+            return name.isEmpty ? "Type the host name below" : "Shown as: " + String(name.prefix(24))
+        case .security:
+            if !draft.tls { return "Not encrypted" }
+            return draft.trustAnyCertificate ? "Encrypted, certificate not checked" : "Encrypted, certificate checked"
+        case .signOn:
+            if draft.savePassword { return "Bypass sign-on: on" }
+            return password.isEmpty ? "You sign on yourself" : "Password saved, sign-on by you"
+        case .look:
+            return draft.style.theme.title + ", " + draft.style.cursor.title.lowercased() + " cursor, "
+                + (draft.wide ? "27 x 132" : "24 x 80")
+        case .keys:
+            return keyNote.isEmpty ? "Tap a key below" : keyNote
+        }
+    }
+
+    private var mockLines: [MockLine] {
+        let green: Color = tint(0)
+        let white: Color = tint(1)
+        let yellow: Color = tint(4)
+        let blue: Color = tint(6)
+        let blank: [MockSegment] = [MockSegment(text: " ", color: green)]
+        let host = draft.host.trimmingCharacters(in: .whitespaces)
+        let stars = String(repeating: "*", count: min(password.count, 10))
+
+        var lines: [MockLine] = []
+        lines.append(MockLine(id: 0, segments: [MockSegment(text: "Sign On", color: white)], centered: true))
+        lines.append(MockLine(id: 1, segments: [MockSegment(text: " System  . . :  ", color: green)]
+            + field(host, width: 22, at: .host)))
+        lines.append(MockLine(id: 2, segments: [MockSegment(text: " Security  . :  ", color: green),
+                                                MockSegment(text: mockSecurity, color: white)]))
+        lines.append(MockLine(id: 3, segments: blank))
+        lines.append(MockLine(id: 4, segments: [MockSegment(text: " User  . . . :  ", color: green)]
+            + field(draft.user.uppercased(), width: 10, at: .user)))
+        lines.append(MockLine(id: 5, segments: [MockSegment(text: " Password  . :  ", color: green)]
+            + field(stars, width: 10, at: .password)))
+        lines.append(MockLine(id: 6, segments: blank))
+        lines.append(MockLine(id: 7, segments: [MockSegment(text: " " + mockMessage, color: yellow)]
+            + cursor(.message)))
+        lines.append(MockLine(id: 8, segments: [MockSegment(text: " F3=Exit   F12=Cancel", color: blue)]))
+        return lines
     }
 
     // MARK: pages
@@ -118,18 +343,16 @@ struct OnboardingView: View {
         case .security: securityPage
         case .signOn: signOnPage
         case .look: lookPage
+        case .keys: keysPage
         case .done: donePage
         }
     }
 
     private var welcomePage: some View {
         VStack(spacing: 18) {
-            Image(systemName: "terminal.fill")
-                .font(.system(size: 64))
-                .foregroundColor(AppColors.accent)
-                .padding(.top, 40)
             Text("Welcome to TN5250")
                 .font(.largeTitle.bold())
+                .padding(.top, 8)
             Text("A 5250 terminal for IBM i, on your iPhone and iPad.")
                 .font(.title3)
                 .foregroundColor(.secondary)
@@ -188,10 +411,10 @@ struct OnboardingView: View {
                     .padding(.top, 6)
                 ChoiceCard(icon: "checkmark.seal.fill", title: "From a public authority",
                            detail: "The app checks it. Recommended.",
-                           selected: !draft.trustAnyCertificate) { draft.trustAnyCertificate = false }
+                           selected: !draft.trustAnyCertificate) { setTrustAny(false) }
                 ChoiceCard(icon: "exclamationmark.shield", title: "Its own (self-signed)",
                            detail: "Still encrypted, but the app cannot check that it talks to the right system.",
-                           selected: draft.trustAnyCertificate) { draft.trustAnyCertificate = true }
+                           selected: draft.trustAnyCertificate) { setTrustAny(true) }
             }
             LabeledField("Port") {
                 TextField("port", text: $portText)
@@ -245,6 +468,32 @@ struct OnboardingView: View {
             Toggle("Bold text", isOn: $draft.style.boldText)
             Toggle("Wide screen (27 x 132)", isOn: $draft.wide)
             Text("Programs that can use 132 columns, like SEU and PDM, then show more of each line. Other screens stay 24 x 80.")
+                .font(.footnote)
+                .foregroundColor(.secondary)
+        }
+    }
+
+    private var keysPage: some View {
+        Group {
+            StepHeader(icon: "keyboard", title: "Feel the keys",
+                       text: "A 5250 needs keys a phone does not have. In a session they sit in a bar under the screen. Tap a few: the screen above answers.")
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+                ForEach(OnboardingView.sampleKeys, id: \.self) { key in
+                    Button {
+                        pressKey(key)
+                    } label: {
+                        Text(verbatim: key)
+                    }
+                    .buttonStyle(KeyCapStyle())
+                }
+            }
+            if verticalSizeClass == .compact && !keyNote.isEmpty {
+                // No room for the little screen: the answer stands here.
+                Text(verbatim: keyNote)
+                    .font(.system(size: 14, design: .monospaced))
+                    .foregroundColor(AppColors.accent)
+            }
+            Text("The bar scrolls sideways: Enter, Tab, Field Exit, Page Up and Page Down, and F1 to F24. On an iPhone every key taps back; Settings can switch that off.")
                 .font(.footnote)
                 .foregroundColor(.secondary)
         }
@@ -312,10 +561,46 @@ struct OnboardingView: View {
     }
 
     private func setTLS(_ on: Bool) {
+        if on != draft.tls {
+            // The padlock of the little screen snaps shut, or opens.
+            if on {
+                Haptics.snap()
+            } else {
+                Haptics.tick()
+            }
+        }
         draft.tls = on
         if on && portText == "23" { portText = "992" }
         if !on && portText == "992" { portText = "23" }
         if !on { draft.trustAnyCertificate = false }
+    }
+
+    private func setTrustAny(_ on: Bool) {
+        if on != draft.trustAnyCertificate {
+            Haptics.tick()
+        }
+        draft.trustAnyCertificate = on
+    }
+
+    /// A key of the keys page: it taps back as in a session, and the little screen says
+    /// what the key is for. Nothing is saved.
+    private func pressKey(_ key: String) {
+        Haptics.key()
+        switch key {
+        case "Enter":
+            keyNote = "Enter: the screen goes to the system"
+        case "F3":
+            keyNote = "F3: exit"
+        case "F12":
+            keyNote = "F12: one screen back"
+        case "Tab":
+            keyField = keyField == 0 ? 1 : 0
+            keyNote = "Tab: the next field"
+        case "PgUp":
+            keyNote = "Page Up: the list rolls back"
+        default:
+            keyNote = "Page Down: more of the list"
+        }
     }
 
     /// Saves the first connection, makes its look the defaults and leaves the walkthrough.
@@ -345,8 +630,15 @@ struct OnboardingView: View {
         }
     }
 
+    /// The first page comes up: a test run may ask for another one.
+    private func start() {
+        applyTestStep()
+        arrived()
+    }
+
     /// TN5250_UITEST_STEP=n opens the walkthrough on page n with sample answers, so a
-    /// simulator run in CI can take a picture of every page.
+    /// simulator run in CI can take a picture of every page (0 to 5 as before; 6 is the
+    /// keys page).
     private func applyTestStep() {
         guard let text = ProcessInfo.processInfo.environment["TN5250_UITEST_STEP"],
               let number = Int(text), let target = Step(rawValue: number) else { return }

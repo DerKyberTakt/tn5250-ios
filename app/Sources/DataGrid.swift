@@ -32,6 +32,8 @@ struct DataGrid: View {
     let cell: (Int, Int) -> String?
     @Binding var selection: GridCell?
     @Binding var fontSize: Double
+    /// Hears where the top of the rows is: 0 at rest, negative when they are pushed up.
+    var onScroll: ((CGFloat) -> Void)?
     @State private var pinchBase: Double = 0
 
     private var charWidth: CGFloat { return CGFloat(fontSize) * 0.61 }
@@ -66,6 +68,15 @@ struct DataGrid: View {
                 }
                 // Smaller than the view, the grid still starts in the top left corner.
                 .frame(minWidth: geo.size.width, minHeight: geo.size.height, alignment: .topLeading)
+                .background(
+                    GeometryReader { inner in
+                        Color.clear.preference(key: GridTopKey.self, value: inner.frame(in: .named("datagrid")).minY)
+                    }
+                )
+            }
+            .coordinateSpace(name: "datagrid")
+            .onPreferenceChange(GridTopKey.self) { top in
+                onScroll?(top)
             }
         }
         .simultaneousGesture(
@@ -118,6 +129,15 @@ struct DataGrid: View {
             }
         }
         .background(selection?.row == r ? Color(white: 0.25) : (r % 2 == 1 ? Color(white: 0.17) : Color(white: 0.12)))
+    }
+}
+
+/// Where the top of the rows of a grid is inside its scroll view.
+private struct GridTopKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
     }
 }
 

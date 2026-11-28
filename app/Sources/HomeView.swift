@@ -1,118 +1,241 @@
 import SwiftUI
+import UIKit
 
-/// What the editor sheet is opened for.
+/// What the connection editor is opened for.
 struct EditorTarget: Identifiable {
     let id = UUID()
     var profile: ConnectionProfile
     var isNew: Bool
 }
 
-/// The home screen: open sessions, the saved connections, and the way to add one.
+/// The home screen: open sessions, the saved connections, and the way to add one. The
+/// connection editor is the next face of a box: it rolls up over the home screen and back.
 struct HomeView: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var sessions: SessionManager
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editor: EditorTarget?
+    /// The roll between the home screen (0) and the connection editor (1).
+    @State private var roll: CGFloat = 0
+    /// The height of the screen the faces of the box have.
+    @State private var height: CGFloat = 0
     @State private var deleting: ConnectionProfile?
     @State private var showSettings = false
     @State private var showQuickScan = false
     /// The connection whose actions are folded out (narrow screens).
     @State private var expandedID: UUID?
+    /// The rows came in (they spring in once per start of the app).
+    @State private var entered = Flair.homeShown
+    /// The title; it types itself once per start of the app.
+    @State private var title = "TN5250"
+
+    private static let rollSeconds = 0.45
+
+    private var narrow: Bool { return sizeClass == .compact }
+
+    private var faceHeight: CGFloat {
+        return height > 0 ? height : UIScreen.main.bounds.height
+    }
+
+    private var rollAnimation: Animation {
+        return reduceMotion ? Animation.easeInOut(duration: 0.2) : Animation.easeInOut(duration: HomeView.rollSeconds)
+    }
 
     var body: some View {
-        NavigationStack {
-            List {
-                if !sessions.sessions.isEmpty {
-                    Section("Open sessions") {
-                        ForEach(sessions.sessions) { model in
-                            OpenSessionRow(model: model)
-                        }
-                    }
-                }
-                if store.connections.isEmpty {
-                    Section {
-                        emptyState
-                    }
-                } else {
-                    Section("Connections") {
-                        ForEach(store.sortedConnections) { profile in
-                            ConnectionRow(
-                                profile: profile,
-                                expanded: expandedID == profile.id,
-                                toggle: {
-                                    withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                                        expandedID = expandedID == profile.id ? nil : profile.id
-                                    }
-                                },
-                                connect: { sessions.open(profile, store: store) },
-                                tool: { kind in sessions.openTool(kind, profile: profile, store: store) },
-                                edit: { editor = EditorTarget(profile: profile, isNew: false) },
-                                duplicate: { store.duplicate(profile) },
-                                delete: { deleting = profile }
-                            )
-                        }
-                    }
-                }
-            }
-            .navigationTitle("TN5250")
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button {
-                        showSettings = true
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                    .accessibilityLabel("Settings")
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        showQuickScan = true
-                    } label: {
-                        Image(systemName: "barcode.viewfinder")
-                    }
-                    .accessibilityLabel("Quick scan")
-                }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        editor = EditorTarget(profile: store.blankProfile(), isNew: true)
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .accessibilityLabel("New connection")
-                }
-            }
-            .sheet(isPresented: $showQuickScan) {
-                QuickScanSheet()
-                    .environmentObject(store)
-                    .environmentObject(sessions)
-            }
-            .sheet(item: $editor) { target in
-                ConnectionEditor(profile: target.profile, isNew: target.isNew)
-                    .environmentObject(store)
-                    .environmentObject(sessions)
-            }
-            .sheet(isPresented: $showSettings) {
-                SettingsView()
-                    .environmentObject(store)
-            }
-            .confirmationDialog("Delete this connection?", isPresented: deletingShown, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) {
-                    if let profile = deleting { store.remove(profile) }
-                    deleting = nil
-                }
-                Button("Cancel", role: .cancel) { deleting = nil }
-            } message: {
-                Text(verbatim: (deleting?.title ?? "") + " and its saved password are removed from this device.")
+        ZStack {
+            home
+                .modifier(RollFace(progress: roll, height: faceHeight, role: narrow ? .outgoing : .backdrop, flat: reduceMotion))
+                .allowsHitTesting(editor == nil)
+                .accessibilityHidden(editor != nil)
+            if let target = editor {
+                editorFace(target)
             }
         }
-        .onAppear {
-            // TN5250_UITEST_EXPAND folds out the first connection (pictures in CI).
-            if ProcessInfo.processInfo.environment["TN5250_UITEST_EXPAND"] != nil && expandedID == nil {
-                expandedID = store.sortedConnections.first?.id
+        .background(
+            GeometryReader { geo in
+                Color.clear.preference(key: FlairHeightKey.self, value: geo.size.height)
             }
-            // TN5250_UITEST_EDITOR opens the New connection sheet (pictures in CI).
-            if ProcessInfo.processInfo.environment["TN5250_UITEST_EDITOR"] != nil && editor == nil {
-                editor = EditorTarget(profile: store.blankProfile(), isNew: true)
+        )
+        .background(Color.black.ignoresSafeArea())
+        .onPreferenceChange(FlairHeightKey.self) { value in
+            height = value
+        }
+        .onAppear(perform: appeared)
+    }
+
+    private var home: some View {
+        NavigationStack {
+            list
+                .navigationTitle(Text(verbatim: title))
+                .toolbar {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button {
+                            showSettings = true
+                        } label: {
+                            Image(systemName: "gearshape")
+                        }
+                        .accessibilityLabel("Settings")
+                    }
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button {
+                            showQuickScan = true
+                        } label: {
+                            Image(systemName: "barcode.viewfinder")
+                        }
+                        .accessibilityLabel("Quick scan")
+                    }
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        Button {
+                            openEditor(EditorTarget(profile: store.blankProfile(), isNew: true))
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel("New connection")
+                    }
+                }
+                .sheet(isPresented: $showQuickScan) {
+                    QuickScanSheet()
+                        .environmentObject(store)
+                        .environmentObject(sessions)
+                }
+                .sheet(isPresented: $showSettings) {
+                    SettingsView()
+                        .environmentObject(store)
+                }
+                .confirmationDialog("Delete this connection?", isPresented: deletingShown, titleVisibility: .visible) {
+                    Button("Delete", role: .destructive) {
+                        if let profile = deleting { store.remove(profile) }
+                        deleting = nil
+                    }
+                    Button("Cancel", role: .cancel) { deleting = nil }
+                } message: {
+                    Text(verbatim: (deleting?.title ?? "") + " and its saved password are removed from this device.")
+                }
+        }
+    }
+
+    private var list: some View {
+        List {
+            if !sessions.sessions.isEmpty {
+                Section("Open sessions") {
+                    ForEach(sessions.sessions) { model in
+                        OpenSessionRow(model: model)
+                    }
+                }
             }
+            if store.connections.isEmpty {
+                Section {
+                    emptyState
+                }
+            } else {
+                Section("Connections") {
+                    ForEach(Array(store.sortedConnections.enumerated()), id: \.element.id) { item in
+                        row(item.element)
+                            .modifier(StaggerIn(index: item.offset, shown: entered))
+                    }
+                }
+            }
+        }
+    }
+
+    private func row(_ profile: ConnectionProfile) -> some View {
+        return ConnectionRow(
+            profile: profile,
+            expanded: expandedID == profile.id,
+            open: isOpen(profile),
+            toggle: {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
+                    expandedID = expandedID == profile.id ? nil : profile.id
+                }
+            },
+            connect: { sessions.open(profile, store: store) },
+            tool: { kind in sessions.openTool(kind, profile: profile, store: store) },
+            edit: { openEditor(EditorTarget(profile: profile, isNew: false)) },
+            duplicate: { store.duplicate(profile) },
+            delete: { deleting = profile }
+        )
+    }
+
+    /// A session of this connection is open: its row shows a pulsing dot.
+    private func isOpen(_ profile: ConnectionProfile) -> Bool {
+        return sessions.sessions.contains { model in model.profile.id == profile.id }
+    }
+
+    /// The editor as the face that rolls up: the whole screen on a narrow one, a card in
+    /// the middle of a wide one.
+    private func editorFace(_ target: EditorTarget) -> some View {
+        return ConnectionEditor(profile: target.profile, isNew: target.isNew, onClose: closeEditor)
+            .id(target.id)
+            .frame(maxWidth: narrow ? .infinity : 640, maxHeight: narrow ? .infinity : 780)
+            .mask(RoundedRectangle(cornerRadius: narrow ? 0 : 16).ignoresSafeArea())
+            .padding(narrow ? 0 : 20)
+            .modifier(RollFace(progress: roll, height: faceHeight, role: .incoming, flat: reduceMotion))
+    }
+
+    /// Rolls the editor up over the home screen.
+    private func openEditor(_ target: EditorTarget) {
+        if editor != nil { return }
+        Haptics.tap()
+        roll = 0
+        editor = target
+        // The face stands at the far side of the box first; the roll starts with the next frame.
+        DispatchQueue.main.async {
+            withAnimation(rollAnimation) {
+                roll = 1
+            }
+        }
+    }
+
+    /// Rolls the home screen back; the editor goes when the roll is over.
+    private func closeEditor() {
+        guard let closing = editor?.id else { return }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        withAnimation(rollAnimation) {
+            roll = 0
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + HomeView.rollSeconds + 0.05) {
+            if editor?.id == closing {
+                editor = nil
+            }
+        }
+    }
+
+    private func appeared() {
+        let env = ProcessInfo.processInfo.environment
+        // TN5250_UITEST_EXPAND folds out the first connection (pictures in CI).
+        if env["TN5250_UITEST_EXPAND"] != nil && expandedID == nil {
+            expandedID = store.sortedConnections.first?.id
+        }
+        // TN5250_UITEST_EDITOR opens the New connection editor (pictures in CI).
+        if env["TN5250_UITEST_EDITOR"] != nil && editor == nil {
+            openEditor(EditorTarget(profile: store.blankProfile(), isNew: true))
+        }
+        if !entered {
+            Flair.homeShown = true
+            if reduceMotion {
+                entered = true
+            } else {
+                DispatchQueue.main.async { entered = true }
+            }
+        }
+        if !Flair.titleTyped {
+            Flair.titleTyped = true
+            if !reduceMotion && !Flair.testRun {
+                typeTitle()
+            }
+        }
+    }
+
+    /// The title types itself behind a block cursor, once, and then stands still.
+    private func typeTitle() {
+        let full = "TN5250"
+        title = Flair.block
+        Flair.typeOut(full, every: 0.08, after: 0.25) { part in
+            title = part + Flair.block
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25 + 0.08 * Double(full.count) + 0.7) {
+            title = full
         }
     }
 
@@ -131,7 +254,7 @@ struct HomeView: View {
                 .font(.subheadline)
                 .foregroundColor(.secondary)
             Button("Add a connection") {
-                editor = EditorTarget(profile: store.blankProfile(), isNew: true)
+                openEditor(EditorTarget(profile: store.blankProfile(), isNew: true))
             }
             .buttonStyle(.borderedProminent)
         }
@@ -145,8 +268,11 @@ struct HomeView: View {
 /// the connection; a tap folds its actions out underneath: Connect, Change, Copy, Delete.
 struct ConnectionRow: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let profile: ConnectionProfile
     let expanded: Bool
+    /// A session of this connection is open: the badge shows a pulsing dot.
+    var open = false
     let toggle: () -> Void
     let connect: () -> Void
     let tool: (ToolKind) -> Void
@@ -154,7 +280,19 @@ struct ConnectionRow: View {
     let duplicate: () -> Void
     let delete: () -> Void
 
+    /// The row gives a little under a tap and springs back.
+    @State private var pressScale: CGFloat = 1
+
     private var narrow: Bool { return sizeClass == .compact }
+
+    /// A tap on the row: a light tap back, the spring, and what the tap is for.
+    private func press(_ run: () -> Void) {
+        Haptics.tap()
+        if !reduceMotion {
+            Flair.pop(to: 0.96) { value in pressScale = value }
+        }
+        run()
+    }
 
     var body: some View {
         if narrow {
@@ -166,8 +304,9 @@ struct ConnectionRow: View {
                         .foregroundColor(Color(white: 0.45))
                         .rotationEffect(.degrees(expanded ? 180 : 0))
                 }
+                .scaleEffect(pressScale)
                 .contentShape(Rectangle())
-                .onTapGesture(perform: toggle)
+                .onTapGesture { press(toggle) }
                 .accessibilityAddTraits(.isButton)
                 .accessibilityLabel(Text(verbatim: profile.title))
                 if expanded {
@@ -189,8 +328,9 @@ struct ConnectionRow: View {
         } else {
             HStack(spacing: 10) {
                 summary
+                    .scaleEffect(pressScale)
                     .contentShape(Rectangle())
-                    .onTapGesture(perform: connect)
+                    .onTapGesture { press(connect) }
                     .accessibilityAddTraits(.isButton)
                     .accessibilityLabel(Text(verbatim: "Connect to " + profile.title))
                 rowButton(ToolKind.sql.icon, label: ToolKind.sql.title, color: .white) { tool(.sql) }
@@ -217,6 +357,12 @@ struct ConnectionRow: View {
                     .foregroundColor(Color(uiColor: palette.color(0)))
             }
             .frame(width: 44, height: 44)
+            .overlay(alignment: .topTrailing) {
+                if open {
+                    PulseDot(color: .green)
+                        .offset(x: 3, y: -3)
+                }
+            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(verbatim: profile.title)
@@ -301,7 +447,7 @@ struct OpenSessionRow: View {
             sessions.select(model)
         } label: {
             HStack(spacing: 10) {
-                Circle().fill(dot).frame(width: 10, height: 10)
+                PulseDot(color: dot, pulsing: model.status.connected && !model.connecting && !model.waitingForOwner)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(verbatim: model.letter + "  " + model.title)
                         .foregroundColor(.primary)
@@ -333,6 +479,9 @@ struct ConnectionEditor: View {
     @Environment(\.dismiss) private var dismiss
 
     let isNew: Bool
+    /// How the editor closes when it is not a sheet (the home screen rolls it away).
+    /// Without it the editor dismisses itself.
+    private let onClose: (() -> Void)?
     private let hadPassword: Bool
     @State private var profile: ConnectionProfile
     @State private var portText: String
@@ -352,8 +501,9 @@ struct ConnectionEditor: View {
     @State private var deviceLetter: Bool
     @State private var deviceDigit: Bool
 
-    init(profile: ConnectionProfile, isNew: Bool) {
+    init(profile: ConnectionProfile, isNew: Bool, onClose: (() -> Void)? = nil) {
         self.isNew = isNew
+        self.onClose = onClose
         self.hadPassword = !isNew && Keychain.has(for: profile.id)
         let template = profile.deviceName.trimmingCharacters(in: .whitespaces)
         _useDevice = State(initialValue: !template.isEmpty)
@@ -384,6 +534,14 @@ struct ConnectionEditor: View {
 
     private var hostIsEmpty: Bool {
         return profile.host.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    private func close() {
+        if let onClose = onClose {
+            onClose()
+        } else {
+            dismiss()
+        }
     }
 
     var body: some View {
@@ -555,7 +713,7 @@ struct ConnectionEditor: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") { close() }
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Save") { save() }
@@ -565,7 +723,7 @@ struct ConnectionEditor: View {
             .confirmationDialog("Delete this connection?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
                     store.remove(profile)
-                    dismiss()
+                    close()
                 }
                 Button("Cancel", role: .cancel) {}
             }
@@ -613,7 +771,7 @@ struct ConnectionEditor: View {
         password = ""
         store.upsert(p)
         sessions.profileChanged(p)
-        dismiss()
+        close()
     }
 }
 

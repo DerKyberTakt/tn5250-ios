@@ -85,11 +85,14 @@ struct FileSource {
     var sheet: (@escaping (SheetData?, String) -> Void) -> Void
     /// Saves text in the form given: the new form, or nil and what went wrong.
     var write: (String, String, @escaping (String?, String) -> Void) -> Void
+    /// The path of the file on the host: its source file tells the language of a member.
+    var path = ""
 }
 
 /// A file of the host: its text with line numbers, as a grid when it is delimited text or an
-/// Excel workbook, or as a dump of its bytes when it is not text. Text can be changed and
-/// saved back; two fingers change the size of the type.
+/// Excel workbook, or as a dump of its bytes when it is not text. Source (RPG, CL, DDS, SQL,
+/// C) is coloured the way SEU is on the 5250 screen. Text can be changed and saved back;
+/// two fingers change the size of the type.
 struct FileViewer: View {
     let name: String
     let source: FileSource
@@ -102,6 +105,8 @@ struct FileViewer: View {
     @State private var failure = ""
     @State private var file: FileText?
     @State private var lines: [String] = []
+    /// The colours of the lines of a source file; nil for any other text.
+    @State private var colors: LineColors?
     @State private var longest = ""
     @State private var sheet: SheetData?
     @State private var sheetProblem = ""
@@ -124,6 +129,11 @@ struct FileViewer: View {
 
     private var ending: String {
         return (name as NSString).pathExtension.lowercased()
+    }
+
+    /// The language the file is coloured as; "" for a file that is not source.
+    private var language: String {
+        return SourceColors.language(of: source.path.isEmpty ? name : source.path)
     }
 
     /// Text that can be shown as text or as a grid.
@@ -230,12 +240,7 @@ struct FileViewer: View {
                          selection: $selection, fontSize: $fontSize)
             }
         } else if editing {
-            TextEditor(text: draftBinding)
-                .font(.system(size: CGFloat(fontSize), design: .monospaced))
-                .autocorrectionDisabled()
-                .textInputAutocapitalization(.never)
-                .scrollContentBackground(.hidden)
-                .background(Color(white: 0.10))
+            CodeEditor(text: draftBinding, language: language, fontSize: CGFloat(fontSize))
                 .simultaneousGesture(pinch)
         } else if lines.isEmpty {
             Text("This file is empty.")
@@ -251,6 +256,7 @@ struct FileViewer: View {
     /// lets them be; a long line scrolls sideways instead of folding.
     private var textLines: some View {
         let numbered = !(file?.binary ?? false)
+        let colors = self.colors
         let font = UIFont.monospacedSystemFont(ofSize: CGFloat(fontSize), weight: .regular)
         let attributes: [NSAttributedString.Key: Any] = [.font: font]
         let digit = ("0" as NSString).size(withAttributes: attributes).width
@@ -267,7 +273,7 @@ struct FileViewer: View {
                                     .foregroundColor(Color(white: 0.42))
                                     .frame(width: gutter, alignment: .trailing)
                             }
-                            Text(verbatim: lines[index].isEmpty ? " " : lines[index])
+                            lineText(index, colors: colors)
                                 .lineLimit(1)
                                 .fixedSize()
                                 .textSelection(.enabled)
@@ -281,6 +287,14 @@ struct FileViewer: View {
             }
         }
         .simultaneousGesture(pinch)
+    }
+
+    /// One line, in the colours of its language when the file is source.
+    private func lineText(_ index: Int, colors: LineColors?) -> Text {
+        let line = lines[index]
+        if line.isEmpty { return Text(verbatim: " ") }
+        if let colors = colors { return Text(colors.text(line, at: index)) }
+        return Text(verbatim: line)
     }
 
     private var pinch: some Gesture {
@@ -473,6 +487,16 @@ struct FileViewer: View {
         for line in out where line.utf16.count > widest.utf16.count { widest = line }
         lines = out
         longest = widest
+        colors = nil
+        // The colours come a moment later: a long source takes the core a while.
+        let language = self.language
+        if language.isEmpty || (file?.binary ?? false) { return }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let made = LineColors(lines: out, language: language)
+            DispatchQueue.main.async {
+                if lines.count == out.count { colors = made }
+            }
+        }
     }
 
     private func showGrid(of text: String) {
@@ -617,6 +641,8 @@ extension FileSource {
                 "00000040  20 20 60 0A 01 DF 00 03  00 00 00 00 00 00 03 5C    `............\\",
                 "00000050  00 00 00 2B 00 00 00 00  2E 74 65 78 74 00 00 00  ...+.....text...",
             ].joined(separator: "\n") + "\n"
+        case "cl":
+            text = "/* Nightly: saves the order file and tells the operator */\nPGM PARM(&LIB)\n  DCL VAR(&LIB) TYPE(*CHAR) LEN(10)\n  DCL VAR(&COUNT) TYPE(*DEC) LEN(10 0)\n  RTVMBRD FILE(&LIB/ORDERS) NBRCURRCD(&COUNT)\n  IF COND(&COUNT *GT 0) THEN(DO)\n    SAVOBJ OBJ(ORDERS) LIB(&LIB) DEV(*SAVF) SAVF(QGPL/ORDSAVF)\n    MONMSG MSGID(CPF0000) EXEC(GOTO CMDLBL(FAILED))\n  ENDDO\n  SNDPGMMSG MSG('Orders saved') TOPGMQ(*EXT)\n  RETURN\nFAILED:\n  SNDPGMMSG MSGID(CPF9898) MSGF(QCPFMSG) MSGDTA('The save failed') MSGTYPE(*ESCAPE)\nENDPGM\n"
         default:
             text = "**free\n// Orders that wait for a shipping date\nctl-opt dftactgrp(*no) actgrp(*new);\n\ndcl-f ORDERS keyed usage(*input);\ndcl-s count int(10);\n\nsetll *loval ORDERS;\nread ORDERS;\ndow not %eof(ORDERS);\n\tif SHIPDATE = *loval;\n\t\tcount += 1;\n\tendif;\n\tread ORDERS;\nenddo;\n\ndsply ('Orders without a date: ' + %char(count));\n*inlr = *on;\nreturn;\n"
         }
