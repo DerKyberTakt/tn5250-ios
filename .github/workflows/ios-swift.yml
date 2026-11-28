@@ -1,0 +1,291 @@
+name: iOS (Swift)
+
+# Native app: the Go core as an xcframework (gomobile), the Xcode project (XcodeGen), the app.
+#
+# simulator  - every push to `swift`: builds for the simulator, starts the app on an iPad
+#              simulator connected to PUB400.COM without signing on, keeps screenshots.
+# testflight - a `swift-v*` tag, or Run workflow with "testflight" ticked: archives for
+#              devices, signs with the Apple Distribution certificate and the App Store
+#              profile, uploads to TestFlight.
+#
+# This repository is private, so macOS minutes are metered: one job per run, no extras.
+
+on:
+  workflow_dispatch:
+    inputs:
+      testflight:
+        description: Build for devices and upload to TestFlight
+        type: boolean
+        default: false
+  push:
+    branches: [swift]
+    tags: ['swift-v*']
+    paths-ignore: ['**.md']
+
+concurrency:
+  group: ios-swift-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  BUNDLE_ID: io.github.derkybertakt.tn5250-ios
+  PROFILE_NAME: TN5250 iOS App Store
+
+jobs:
+  simulator:
+    if: github.ref_type == 'branch' && !inputs.testflight
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+
+      - name: Go core tests
+        working-directory: core
+        run: go test ./...
+
+      - name: Go core as an xcframework (gomobile)
+        working-directory: core
+        run: |
+          set -euo pipefail
+          v=$(go list -m -f '{{.Version}}' golang.org/x/mobile)
+          go install "golang.org/x/mobile/cmd/gomobile@$v" "golang.org/x/mobile/cmd/gobind@$v"
+          gomobile bind -target iossimulator -iosversion 16.0 -o ../app/Frameworks/Mobile.xcframework ./mobile
+          ls ../app/Frameworks/Mobile.xcframework
+
+      - name: Xcode project
+        working-directory: app
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+
+      - name: Build (simulator .app)
+        run: |
+          set -o pipefail
+          xcodebuild -project app/TN5250.xcodeproj -scheme TN5250 -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath dd CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=NO build 2>&1 | tee build.log | grep -E 'error|warning: unre|BUILD|\.swift:[0-9]+' || true
+          grep -q 'BUILD SUCCEEDED' build.log || {
+            echo "::error title=xcodebuild::$(grep -E 'error' build.log | head -n 20 | tr '\n' '|' | cut -c1-3800)"; exit 1; }
+          ls dd/Build/Products/Debug-iphonesimulator
+
+      - name: Pictures of every screen on an iPad and an iPhone simulator
+        # The app is started once per picture with test variables (see RootView and
+        # OnboardingView). The session picture connects to PUB400.COM without signing on.
+        run: |
+          mkdir -p shots
+          app=dd/Build/Products/Debug-iphonesimulator/TN5250.app
+          xcrun simctl list devices available > shots/devices.txt
+          shot() { # shot <label> <seconds> VAR=value...
+            label="$1"; pause="$2"; shift 2
+            env "$@" xcrun simctl launch --terminate-running-process "$dev" "$BUNDLE_ID" > /dev/null || echo "::warning::launch failed for $name-$label"
+            sleep "$pause"
+            xcrun simctl io "$dev" screenshot "shots/$name-$label.png" > /dev/null 2>&1 || true
+          }
+          device() { # device <name> <pattern>
+            name="$1"
+            dev=$(grep -E "$2" shots/devices.txt | head -n 1 | grep -oE '[A-F0-9]{8}-[A-F0-9-]{27}')
+            if [ -z "$dev" ]; then echo "::warning::no simulator matches $2"; return 1; fi
+            echo "$name: $(grep "$dev" shots/devices.txt)"
+            xcrun simctl boot "$dev" || true
+            xcrun simctl bootstatus "$dev" -b > /dev/null
+            xcrun simctl install "$dev" "$app"
+          }
+          finish() {
+            xcrun simctl spawn "$dev" log show --last 3m --style compact               --predicate 'process == "TN5250"' > "shots/$name-log.txt" 2>&1 || true
+            xcrun simctl shutdown "$dev" || true
+          }
+          if device ipad 'iPad (Pro|Air)'; then
+            shot 1-welcome 8 SIMCTL_CHILD_TN5250_UITEST_STEP=0
+            shot 2-connection 4 SIMCTL_CHILD_TN5250_UITEST_STEP=1
+            shot 3-security 4 SIMCTL_CHILD_TN5250_UITEST_STEP=2
+            shot 4-signon 4 SIMCTL_CHILD_TN5250_UITEST_STEP=3
+            shot 5-look 4 SIMCTL_CHILD_TN5250_UITEST_STEP=4
+            shot 6-done 4 SIMCTL_CHILD_TN5250_UITEST_STEP=5
+            shot 7-home 4 SIMCTL_CHILD_TN5250_UITEST_SEED=1
+            shot 8-editor 5 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_EDITOR=1
+            shot 9-session 16 SIMCTL_CHILD_TN5250_AUTOCONNECT=pub400.com:23,pub400.com:23
+            shot 10-hotspots 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu
+            shot 11-source 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=source
+            shot 12-keyboard 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_KEYBOARD=1
+            shot 13-find 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=source SIMCTL_CHILD_TN5250_UITEST_FIND=orders
+            finish
+          fi
+          if device iphone 'iPhone 1[5-9]( Pro)? \('; then
+            shot 1-welcome 8 SIMCTL_CHILD_TN5250_UITEST_STEP=0
+            shot 3-security 4 SIMCTL_CHILD_TN5250_UITEST_STEP=2
+            shot 5-look 4 SIMCTL_CHILD_TN5250_UITEST_STEP=4
+            shot 7-home 4 SIMCTL_CHILD_TN5250_UITEST_SEED=1
+            shot 7b-home-open 4 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_EXPAND=1
+            shot 8-editor 5 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_EDITOR=1
+            shot 12-keyboard 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_KEYBOARD=1
+            shot 9-session-wide 16 SIMCTL_CHILD_TN5250_AUTOCONNECT=pub400.com:23 SIMCTL_CHILD_TN5250_UITEST_WIDE=1
+            shot 11-source 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=source
+            finish
+          fi
+          ls -la shots
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: ios-swift-simulator
+          path: |
+            shots/
+            build.log
+          retention-days: 14
+
+  testflight:
+    if: github.ref_type == 'tag' || inputs.testflight
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+
+      - name: Tools
+        run: |
+          xcodebuild -version
+          echo "iOS SDK $(xcrun --sdk iphoneos --show-sdk-version)"
+
+      - name: Go core tests
+        working-directory: core
+        run: go test ./...
+
+      - name: Go core as an xcframework for devices (gomobile)
+        working-directory: core
+        run: |
+          set -euo pipefail
+          v=$(go list -m -f '{{.Version}}' golang.org/x/mobile)
+          go install "golang.org/x/mobile/cmd/gomobile@$v" "golang.org/x/mobile/cmd/gobind@$v"
+          gomobile bind -target ios -iosversion 16.0 -o ../app/Frameworks/Mobile.xcframework ./mobile
+          ls ../app/Frameworks/Mobile.xcframework
+
+      - name: Xcode project
+        working-directory: app
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+
+      - name: Apple Distribution certificate into a temporary keychain
+        env:
+          IOS_DIST_P12: ${{ secrets.IOS_DIST_P12 }}
+          IOS_DIST_PASSWORD: ${{ secrets.IOS_DIST_PASSWORD }}
+        run: |
+          set -euo pipefail
+          kc="$RUNNER_TEMP/signing.keychain-db"
+          kcpw=$(openssl rand -base64 24)
+          printf '%s' "$IOS_DIST_P12" | base64 --decode > "$RUNNER_TEMP/dist.p12"
+          curl -fsSL -o "$RUNNER_TEMP/AppleWWDRCAG3.cer" https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer
+          security create-keychain -p "$kcpw" "$kc"
+          security set-keychain-settings -lut 21600 "$kc"
+          security unlock-keychain -p "$kcpw" "$kc"
+          security import "$RUNNER_TEMP/AppleWWDRCAG3.cer" -k "$kc" -T /usr/bin/codesign
+          security import "$RUNNER_TEMP/dist.p12" -k "$kc" -f pkcs12 -P "$IOS_DIST_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kcpw" "$kc" > /dev/null
+          security list-keychains -d user -s "$kc" $(security list-keychains -d user | tr -d '"')
+          rm -f "$RUNNER_TEMP/dist.p12"
+          if ! security find-identity -v -p codesigning "$kc" | grep 'Apple Distribution'; then
+            echo "::error title=keychain::no Apple Distribution identity in IOS_DIST_P12"; exit 1; fi
+          echo "SIGN_KEYCHAIN=$kc" >> "$GITHUB_ENV"
+
+      - name: Provisioning profile
+        env:
+          IOS_PROFILE: ${{ secrets.IOS_PROFILE_NATIVE }}
+          TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          prof="$RUNNER_TEMP/app.mobileprovision"
+          printf '%s' "$IOS_PROFILE" | base64 --decode > "$prof"
+          security cms -D -i "$prof" > "$RUNNER_TEMP/profile.plist"
+          name=$(plutil -extract Name raw "$RUNNER_TEMP/profile.plist")
+          uuid=$(plutil -extract UUID raw "$RUNNER_TEMP/profile.plist")
+          appid=$(plutil -extract Entitlements.application-identifier raw "$RUNNER_TEMP/profile.plist")
+          echo "profile: $name, $appid"
+          if [ "$appid" != "$TEAM_ID.$BUNDLE_ID" ]; then
+            echo "::error title=profile::IOS_PROFILE_NATIVE is for $appid, expected $TEAM_ID.$BUNDLE_ID"; exit 1; fi
+          if [ "$name" != "$PROFILE_NAME" ]; then
+            echo "::error title=profile::the profile is named '$name', expected '$PROFILE_NAME'"; exit 1; fi
+          # Xcode 16 and later read this folder; older ones read MobileDevice.
+          for d in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles" "$HOME/Library/MobileDevice/Provisioning Profiles"; do
+            mkdir -p "$d"; cp "$prof" "$d/$uuid.mobileprovision"
+          done
+
+      - name: Archive (device, signed for the App Store)
+        env:
+          TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          set -o pipefail
+          xcodebuild archive -project app/TN5250.xcodeproj -scheme TN5250 -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/TN5250.xcarchive" \
+            CODE_SIGN_STYLE=Manual DEVELOPMENT_TEAM="$TEAM_ID" CODE_SIGN_IDENTITY="Apple Distribution" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" OTHER_CODE_SIGN_FLAGS="--keychain $SIGN_KEYCHAIN" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} 2>&1 | tee build.log | grep -E 'error|ARCHIVE|\.swift:[0-9]+' || true
+          grep -q 'ARCHIVE SUCCEEDED' build.log || {
+            echo "::error title=xcodebuild archive::$(grep -E 'error' build.log | head -n 20 | tr '\n' '|' | cut -c1-3800)"; exit 1; }
+          plutil -p "$RUNNER_TEMP/TN5250.xcarchive/Products/Applications/TN5250.app/Info.plist" | grep -E 'CFBundle(Identifier|ShortVersionString|Version)'
+
+      - name: Export the .ipa
+        env:
+          TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          opts="$RUNNER_TEMP/ExportOptions.plist"
+          cat > "$opts" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>export</string>
+            <key>teamID</key><string>$TEAM_ID</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key><dict><key>$BUNDLE_ID</key><string>$PROFILE_NAME</string></dict>
+            <key>uploadSymbols</key><false/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          EOF
+          plutil -lint "$opts"
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/TN5250.xcarchive" \
+            -exportOptionsPlist "$opts" -exportPath "$RUNNER_TEMP/export"
+          ipa=$(ls "$RUNNER_TEMP"/export/*.ipa | head -n 1)
+          ls -la "$ipa"
+          echo "IPA=$ipa" >> "$GITHUB_ENV"
+
+      - name: Upload to TestFlight
+        env:
+          ASC_API_KEY_P8: ${{ secrets.ASC_API_KEY_P8 }}
+          KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ISSUER: ${{ vars.ASC_ISSUER_ID }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.appstoreconnect/private_keys
+          key=~/.appstoreconnect/private_keys/AuthKey_$KEY_ID.p8
+          # Rebuild the PEM layout: a copy through a password manager can lose the line breaks.
+          body=$(printf '%s' "$ASC_API_KEY_P8" | sed -e 's/-----[A-Z ]*-----//g' | tr -d '[:space:]')
+          { echo '-----BEGIN PRIVATE KEY-----'; printf '%s' "$body" | fold -w 64; echo; echo '-----END PRIVATE KEY-----'; } > "$key"
+          chmod 600 "$key"
+          if openssl pkey -in "$key" -noout 2>/dev/null; then echo "API key: valid private key (${#body} base64 characters)"
+          else echo "::error title=ASC_API_KEY_P8::not a readable private key (${#body} base64 characters after cleanup)"; exit 1; fi
+          xcrun altool --upload-app --type ios --file "$IPA" --apiKey "$KEY_ID" --apiIssuer "$ISSUER" --output-format normal
+
+      - name: Remove the keychain, the profile and the API key
+        if: always()
+        run: |
+          [ -n "${SIGN_KEYCHAIN:-}" ] && security delete-keychain "$SIGN_KEYCHAIN" || true
+          rm -rf ~/.appstoreconnect "$RUNNER_TEMP"/*.mobileprovision "$RUNNER_TEMP/profile.plist" "$RUNNER_TEMP/dist.p12"
+          rm -f "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"/*.mobileprovision "$HOME/Library/MobileDevice/Provisioning Profiles"/*.mobileprovision
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: ios-swift-testflight-build-log
+          path: build.log
+          retention-days: 14

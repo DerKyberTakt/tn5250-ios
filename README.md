@@ -1,0 +1,124 @@
+# TN5250 for iPhone and iPad
+
+A 5250 terminal for IBM i, written for iOS and iPadOS: Swift screens on a Go engine.
+Free, without ads, accounts or telemetry.
+
+> **Status: in testing.** Builds go to testers through TestFlight. The app is not on the
+> App Store yet, and its name may still change.
+
+<p>
+  <img src="docs/welcome.png" width="200" alt="The first start: a short walkthrough">
+  <img src="docs/connections.png" width="200" alt="Saved connections; a tap folds out the actions">
+  <img src="docs/hotspots.png" width="200" alt="A menu with tappable options and the app's own keyboard">
+  <img src="docs/source.png" width="200" alt="Source code in SEU with colours">
+</p>
+
+## What it does
+
+**Sessions**
+
+- 5250 display sessions over Telnet, plain or TLS, 24 x 80 and 27 x 132.
+- Several sessions at once, in tabs with a letter each (A, B, C); a tab can be renamed.
+- Workstation names: assigned by the system, or your own, with a letter or number per
+  session and the next name when one is in use.
+- Western and Central European, Greek, Cyrillic and Turkish host code pages, with their
+  euro variants.
+
+**Made for touch**
+
+- Hotspots: tap a menu option to enter it, tap `F3=Exit` to press the key.
+- Pinch to enlarge the screen, drag to move it; the view follows the cursor.
+- Long press to mark text, then Copy, Copy screen or Paste.
+- Find on screen, searched again on every new screen.
+- A key bar with the 5250 keys that sits on the keyboard.
+- An optional compact keyboard of its own (English, US) with a number row and arrow keys.
+- Haptic feedback where a 5250 terminal makes a sound.
+
+**Signing on**
+
+- Saved connections with a first-start walkthrough and defaults for new connections.
+- Bypass sign-on: the app fills in the sign-on screen and presses Enter. The password is
+  kept in the keychain of the device and used after Face ID, Touch ID or the passcode.
+
+**More than a screen**
+
+- Barcode scanner with the camera: one code, or rapid scan for one after the other; a
+  quick scan list on the home screen that can be copied, shared or typed into a session.
+- Source code colours in SEU for RPG (fixed and free form, embedded SQL), CL, DDS, SQL
+  and C.
+- Run SQL Scripts: SQL statements, `CL:` commands and `QSH:` lines, results as a grid,
+  shared as CSV.
+- Files: browse the integrated file system, read text files, download, upload, rename,
+  delete.
+- Themes (Classic, Midnight, Amber, Paper, or your own colours), cursor styles.
+
+## What it does not do yet
+
+- The enhanced (graphical) 5250 interface.
+- Sessions in the background: iOS suspends an app shortly after you leave it. A dropped
+  session shows Reconnect.
+- Double-byte languages (Japanese, Chinese, Korean).
+- Printer sessions.
+
+## Privacy
+
+The app talks to the hosts you enter and to nothing else: no analytics, no crash
+reporting service, no account. Passwords are stored in the keychain of the device
+(not in iCloud) and are never written to the settings. The camera is used for scanning
+only; nothing is recorded or sent anywhere but into the 5250 field.
+
+## How it is built
+
+| Folder | What |
+|---|---|
+| `core/` | Go. The 5250 engine (`internal/tn5250`), the Telnet client, EBCDIC tables, the host-server clients for SQL, commands and files (`internal/hostserver`), the script runner, and `mobile/`: the surface the app sees, bound with [gomobile](https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile) into `Mobile.xcframework`. |
+| `app/` | Swift: SwiftUI, plus UIKit for the 5250 screen and the keyboard. `project.yml` is the [XcodeGen](https://github.com/yonaskolb/XcodeGen) definition; the Xcode project is generated, not committed. |
+| `test-host/` | Small IBM i programs to test against, for example a barcode scan test. |
+| `.github/workflows/` | The build: a simulator job that also takes a picture of every screen, and a job that signs and uploads to TestFlight on a `swift-v*` tag. |
+
+The engine is tested without a host: recorded 5250 data streams and fake host servers.
+
+```
+cd core
+go test ./...
+```
+
+To build the app on a Mac with Xcode, Go and XcodeGen:
+
+```
+cd core
+go install golang.org/x/mobile/cmd/gomobile@latest golang.org/x/mobile/cmd/gobind@latest
+gomobile bind -target ios,iossimulator -iosversion 16.0 -o ../app/Frameworks/Mobile.xcframework ./mobile
+cd ../app
+xcodegen generate
+open TN5250.xcodeproj
+```
+
+Tests against a real system use [PUB400.COM](https://pub400.com), a public IBM i.
+
+## Related projects
+
+- [tn5250-terminal](https://github.com/DerKyberTakt/tn5250-terminal): the terminal as a VS Code extension.
+- [tn5250-desktop](https://github.com/DerKyberTakt/tn5250-desktop): the desktop app for Windows, macOS and Linux.
+- [tn5250-tui](https://github.com/DerKyberTakt/tn5250-tui): the terminal for the console, where the Go engine comes from.
+
+The branch `web` is an earlier experiment, the desktop app built for iOS. It is not
+developed further.
+
+## License
+
+Copyright (c) 2026 DerKyberTakt.
+
+The source of this app is published under the GNU Affero General Public License,
+version 3 or later (see [LICENSE](LICENSE)): you may read it, build it, change it and
+pass it on, and what you pass on stays under the same license with its source.
+
+Two things the license does not give away:
+
+- The name and the icon of the app. A changed version needs its own.
+- The App Store. The terms of the App Store do not fit this license, so only the
+  copyright holder can publish the app there. Contributions are welcome under the
+  condition that they may be published that way too; a pull request says so.
+
+The 5250 engine is also available under the MIT license in
+[tn5250-tui](https://github.com/DerKyberTakt/tn5250-tui).

@@ -1,0 +1,6 @@
+app/Frameworks/
+app/*.xcodeproj/
+app/Info.plist
+dd/
+shots/
+.DS_Store

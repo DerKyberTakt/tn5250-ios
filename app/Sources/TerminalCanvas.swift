@@ -1,0 +1,707 @@
+import SwiftUI
+import UIKit
+
+/// The 5250 screen: draws the cells, takes the on-screen and hardware keyboard, and turns a
+/// tap into a cursor position.
+final class TerminalCanvas: UIView, UIKeyInput {
+    var state = ScreenState() {
+        didSet {
+            if state.cursorRow != oldValue.cursorRow || state.cursorCol != oldValue.cursorCol
+                || state.rows != oldValue.rows || state.cols != oldValue.cols {
+                revealCursor()
+            }
+            if state.cells != oldValue.cells {
+                selection = nil // the text under it changed
+                if !findQuery.isEmpty { updateFind() } // a new screen is searched again
+            }
+            setNeedsDisplay()
+        }
+    }
+    var style = StyleSettings() {
+        didSet {
+            if style == oldValue { return }
+            palette = Palette.of(style)
+            backgroundColor = palette.background
+            setNeedsDisplay()
+        }
+    }
+    private var palette = Palette.of(.classic)
+    var onText: ((String) -> Void)?
+    var onAction: ((String) -> Void)?
+    var onPF: ((Int) -> Void)?
+    var onTap: ((Int, Int) -> Void)?
+    /// Clipboard text to type at the cursor (the Paste item of the menu).
+    var onPaste: ((String) -> Void)?
+    /// The selected cells as buffer offsets, first to last. A long press selects a word,
+    /// moving the finger extends it; the menu that follows copies it.
+    private var selection: ClosedRange<Int>?
+    private var heldWord: ClosedRange<Int>?
+    private var editMenu: UIEditMenuInteraction?
+
+    /// The app's own keyboard; nil = the keyboard of iOS.
+    var ownKeyboard: TerminalKeyboard? {
+        didSet {
+            if ownKeyboard !== oldValue { reloadInputViews() }
+        }
+    }
+    override var inputView: UIView? { return ownKeyboard }
+
+    /// The key bar: the system shows it on top of the keyboard while this view has the keys.
+    var accessory: UIView?
+    override var inputAccessoryView: UIView? { return accessory }
+
+    /// Zoom and position changed by the fingers (kept by the session, so a tab keeps its view).
+    var onViewChange: ((CGFloat, CGPoint) -> Void)?
+
+    /// 1 = the whole screen fits the view. Pinch enlarges it, a drag moves it.
+    private var zoom: CGFloat = 1
+    /// How far the enlarged screen is shifted to the left and up, in points.
+    private var pan = CGPoint.zero
+    private var pinchStartZoom: CGFloat = 1
+    private var dragRecognizer: UIPanGestureRecognizer?
+    private static let maxZoom: CGFloat = 6
+
+    // UITextInputTraits: a terminal wants the keys as typed.
+    var autocorrectionType: UITextAutocorrectionType = .no
+    var autocapitalizationType: UITextAutocapitalizationType = .none
+    var spellCheckingType: UITextSpellCheckingType = .no
+    var smartQuotesType: UITextSmartQuotesType = .no
+    var smartDashesType: UITextSmartDashesType = .no
+    var smartInsertDeleteType: UITextSmartInsertDeleteType = .no
+    var keyboardType: UIKeyboardType = .asciiCapable
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .black
+        isOpaque = true
+        contentMode = .redraw
+        addGestureRecognizer(UIPinchGestureRecognizer(target: self, action: #selector(handlePinch(_:))))
+        let drag = UIPanGestureRecognizer(target: self, action: #selector(handleDrag(_:)))
+        drag.maximumNumberOfTouches = 2
+        addGestureRecognizer(drag)
+        dragRecognizer = drag
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(handleHold(_:)))
+        hold.minimumPressDuration = 0.4
+        addGestureRecognizer(hold)
+        let menu = UIEditMenuInteraction(delegate: self)
+        addInteraction(menu)
+        editMenu = menu
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    // MARK: layout
+
+    private struct Grid {
+        var font: UIFont
+        var cellW: CGFloat
+        var cellH: CGFloat
+        var originX: CGFloat
+        var originY: CGFloat
+    }
+
+    private struct Metrics {
+        var font: UIFont
+        var cellW: CGFloat
+        var cellH: CGFloat
+        var width: CGFloat  // of the whole screen
+        var height: CGFloat
+    }
+
+    /// The font and cell size at a zoom factor: at 1 the whole screen fits the view.
+    private func metrics(zoom factor: CGFloat) -> Metrics {
+        let weight: UIFont.Weight = style.boldText ? .semibold : .regular
+        let probe = UIFont.monospacedSystemFont(ofSize: 10, weight: weight)
+        let w10 = ("M" as NSString).size(withAttributes: [.font: probe]).width
+        let h10 = probe.lineHeight
+        let cols = CGFloat(max(state.cols, 1))
+        let rows = CGFloat(max(state.rows, 1))
+        let fit = max(4, min(bounds.width / cols / w10, bounds.height / rows / h10) * 10)
+        let size = fit * factor
+        let font = UIFont.monospacedSystemFont(ofSize: size, weight: weight)
+        let cellW = w10 * size / 10
+        let cellH = h10 * size / 10
+        return Metrics(font: font, cellW: cellW, cellH: cellH, width: cellW * cols, height: cellH * rows)
+    }
+
+    private func grid() -> Grid {
+        let m = metrics(zoom: zoom)
+        // A screen narrower than the view sits in the middle; a wider one starts at -pan.
+        let originX = m.width <= bounds.width ? (bounds.width - m.width) / 2 : -min(max(pan.x, 0), m.width - bounds.width)
+        let originY = m.height <= bounds.height ? 0 : -min(max(pan.y, 0), m.height - bounds.height)
+        return Grid(font: m.font, cellW: m.cellW, cellH: m.cellH, originX: originX, originY: originY)
+    }
+
+    // MARK: zoom
+
+    /// Puts back the zoom and position a session had (a tab switch makes a new view).
+    func restoreView(zoom factor: CGFloat, pan offset: CGPoint) {
+        zoom = min(max(factor, 1), TerminalCanvas.maxZoom)
+        pan = offset
+        setNeedsDisplay()
+    }
+
+    private func clampPan() {
+        let m = metrics(zoom: zoom)
+        pan = CGPoint(x: min(max(pan.x, 0), max(0, m.width - bounds.width)),
+                      y: min(max(pan.y, 0), max(0, m.height - bounds.height)))
+    }
+
+    private func viewChanged() {
+        clampPan()
+        setNeedsDisplay()
+        onViewChange?(zoom, pan)
+    }
+
+    /// Moves an enlarged screen so the cursor is in view (typing must stay visible).
+    private func revealCursor() {
+        if zoom <= 1.01 || bounds.width <= 0 { return }
+        let m = metrics(zoom: zoom)
+        let x = CGFloat(state.cursorCol) * m.cellW
+        let y = CGFloat(state.cursorRow) * m.cellH
+        var next = pan
+        if x < next.x { next.x = x - m.cellW }
+        if x + m.cellW > next.x + bounds.width { next.x = x + 2 * m.cellW - bounds.width }
+        if y < next.y { next.y = y }
+        if y + m.cellH > next.y + bounds.height { next.y = y + m.cellH - bounds.height }
+        pan = next
+        clampPan()
+        onViewChange?(zoom, pan)
+    }
+
+    @objc private func handlePinch(_ recognizer: UIPinchGestureRecognizer) {
+        switch recognizer.state {
+        case .began:
+            pinchStartZoom = zoom
+        case .changed:
+            // The spot between the fingers stays where it is while the size changes.
+            let point = recognizer.location(in: self)
+            let before = grid()
+            let col = (point.x - before.originX) / before.cellW
+            let row = (point.y - before.originY) / before.cellH
+            zoom = min(max(pinchStartZoom * recognizer.scale, 1), TerminalCanvas.maxZoom)
+            let after = metrics(zoom: zoom)
+            pan = CGPoint(x: col * after.cellW - point.x, y: row * after.cellH - point.y)
+            viewChanged()
+        default:
+            break
+        }
+    }
+
+    @objc private func handleDrag(_ recognizer: UIPanGestureRecognizer) {
+        if recognizer.state != .changed { return }
+        let move = recognizer.translation(in: self)
+        recognizer.setTranslation(.zero, in: self)
+        pan = CGPoint(x: pan.x - move.x, y: pan.y - move.y)
+        viewChanged()
+    }
+
+    /// A drag only moves an enlarged screen; at normal size a touch is a tap on a position.
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if gestureRecognizer === dragRecognizer { return zoom > 1.01 }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        clampPan()
+    }
+
+    // MARK: drawing
+
+    override func draw(_ rect: CGRect) {
+        guard let ctx = UIGraphicsGetCurrentContext() else { return }
+        ctx.setFillColor(palette.background.cgColor)
+        ctx.fill(bounds)
+        let background = palette.background
+        let colors = palette
+
+        let g = grid()
+        let rows = state.rows
+        let cols = state.cols
+        let count = min(rows * cols, state.cells.count / ScreenState.cellBytes)
+
+        // Hotspots: a soft plate behind every label that acts on a tap.
+        let spots = state.hotspots.count / ScreenState.hotspotBytes
+        if spots > 0 {
+            palette.cursor.withAlphaComponent(0.16).setFill()
+            state.hotspots.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+                for i in 0..<spots {
+                    let o = i * ScreenState.hotspotBytes
+                    let row = Int(raw[o])
+                    let col = Int(raw[o + 1])
+                    let length = Int(raw[o + 2])
+                    if row >= rows || col + length > cols || length == 0 { continue }
+                    let plate = CGRect(x: g.originX + CGFloat(col) * g.cellW - g.cellW * 0.3,
+                                       y: g.originY + CGFloat(row) * g.cellH + 0.5,
+                                       width: CGFloat(length) * g.cellW + g.cellW * 0.6,
+                                       height: g.cellH - 1)
+                    UIBezierPath(roundedRect: plate, cornerRadius: g.cellH * 0.22).fill()
+                }
+            }
+        }
+
+        if count > 0 {
+            state.cells.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
+                for i in 0..<count {
+                    let o = i * ScreenState.cellBytes
+                    let flags = raw[o + 5]
+                    if flags & 0x01 != 0 { continue } // the attribute byte: a plain blank
+                    let reverse = flags & 0x08 != 0
+                    let underline = flags & 0x10 != 0
+                    let nondisplay = flags & 0x80 != 0
+                    let isNull = flags & 0x02 != 0
+                    let inField = flags & 0x04 != 0
+                    if isNull && !inField { continue }
+                    let code = UInt32(raw[o]) | UInt32(raw[o + 1]) << 8 | UInt32(raw[o + 2]) << 16 | UInt32(raw[o + 3]) << 24
+                    let colorIndex = Int(raw[o + 4])
+                    let color = colors.color(colorIndex)
+                    let x = g.originX + CGFloat(i % cols) * g.cellW
+                    let y = g.originY + CGFloat(i / cols) * g.cellH
+                    // An enlarged screen has cells outside the view: skip them.
+                    if x > bounds.maxX || y > bounds.maxY || x + g.cellW < 0 || y + g.cellH < 0 { continue }
+                    let cell = CGRect(x: x, y: y, width: g.cellW, height: g.cellH)
+                    if reverse && !nondisplay {
+                        ctx.setFillColor(color.cgColor)
+                        ctx.fill(cell)
+                    }
+                    if underline { // also under a hidden field, so a password field shows where to type
+                        ctx.setFillColor(color.cgColor)
+                        ctx.fill(CGRect(x: x, y: y + g.cellH - 1.5, width: g.cellW, height: 1))
+                    }
+                    if nondisplay || code == 0x20 || code == 0 { continue }
+                    guard let scalar = Unicode.Scalar(code) else { continue }
+                    let text = String(Character(scalar)) as NSString
+                    text.draw(at: CGPoint(x: x, y: y), withAttributes: [
+                        .font: g.font,
+                        .foregroundColor: reverse ? background : color,
+                    ])
+                }
+            }
+        }
+
+        if let range = selection, cols > 0 {
+            UIColor(red: 0.20, green: 0.55, blue: 1.0, alpha: 0.40).setFill()
+            var row = range.lowerBound / cols
+            let lastRow = range.upperBound / cols
+            while row <= lastRow {
+                let from = max(range.lowerBound, row * cols) - row * cols
+                let to = min(range.upperBound, row * cols + cols - 1) - row * cols
+                ctx.fill(CGRect(x: g.originX + CGFloat(from) * g.cellW, y: g.originY + CGFloat(row) * g.cellH,
+                                width: CGFloat(to - from + 1) * g.cellW, height: g.cellH))
+                row += 1
+            }
+        }
+
+        // Find on screen: every match marked, the current one stronger.
+        if !findMatches.isEmpty && cols > 0 {
+            let current = ((findCurrent % findMatches.count) + findMatches.count) % findMatches.count
+            for (number, match) in findMatches.enumerated() {
+                if number == current {
+                    UIColor(red: 1.0, green: 0.55, blue: 0.0, alpha: 0.70).setFill()
+                } else {
+                    UIColor(red: 1.0, green: 0.90, blue: 0.0, alpha: 0.38).setFill()
+                }
+                let row = match.lowerBound / cols
+                let col = match.lowerBound % cols
+                ctx.fill(CGRect(x: g.originX + CGFloat(col) * g.cellW, y: g.originY + CGFloat(row) * g.cellH,
+                                width: CGFloat(match.count) * g.cellW, height: g.cellH))
+            }
+        }
+
+        // The cursor. The block is translucent, so the character under it stays readable.
+        let cx = g.originX + CGFloat(state.cursorCol) * g.cellW
+        let cy = g.originY + CGFloat(state.cursorRow) * g.cellH
+        switch style.cursor {
+        case .block:
+            ctx.setFillColor(palette.cursor.cgColor)
+            ctx.fill(CGRect(x: cx, y: cy, width: g.cellW, height: g.cellH))
+        case .underline:
+            ctx.setFillColor(palette.cursor.withAlphaComponent(0.95).cgColor)
+            ctx.fill(CGRect(x: cx, y: cy + g.cellH - max(2, g.cellH * 0.14), width: g.cellW, height: max(2, g.cellH * 0.14)))
+        case .bar:
+            ctx.setFillColor(palette.cursor.withAlphaComponent(0.95).cgColor)
+            ctx.fill(CGRect(x: cx, y: cy, width: max(2, g.cellW * 0.18), height: g.cellH))
+        }
+    }
+
+    // MARK: touch
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        super.touchesEnded(touches, with: event)
+        if !isFirstResponder { becomeFirstResponder() }
+        if selection != nil {
+            // A tap with a selection on screen only takes the selection away.
+            selection = nil
+            setNeedsDisplay()
+            return
+        }
+        guard let point = touches.first?.location(in: self) else { return }
+        let g = grid()
+        let col = Int((point.x - g.originX) / g.cellW)
+        let row = Int((point.y - g.originY) / g.cellH)
+        if row >= 0 && row < state.rows && col >= 0 && col < state.cols {
+            onTap?(row, col)
+        }
+    }
+
+    // MARK: find on screen
+
+    /// The text to find on the screen, upper and lower case alike; empty = no search.
+    var findQuery = "" {
+        didSet {
+            if findQuery != oldValue { updateFind() }
+        }
+    }
+    /// Which match is the current one: any integer, taken modulo the number of matches.
+    var findCurrent = 0 {
+        didSet {
+            if findCurrent != oldValue {
+                revealMatch()
+                setNeedsDisplay()
+            }
+        }
+    }
+    /// The number of matches, reported when it changes.
+    var onFindCount: ((Int) -> Void)?
+    private var findMatches: [ClosedRange<Int>] = []
+
+    private func lowered(_ character: Character) -> Character {
+        return String(character).lowercased().first ?? character
+    }
+
+    private func updateFind() {
+        var matches: [ClosedRange<Int>] = []
+        let needle = findQuery.lowercased().map { $0 }
+        let cols = state.cols
+        if !needle.isEmpty && cols > 0 && needle.count <= cols {
+            for row in 0..<state.rows {
+                var line: [Character] = []
+                line.reserveCapacity(cols)
+                for col in 0..<cols {
+                    line.append(lowered(character(at: row * cols + col)))
+                }
+                var col = 0
+                while col + needle.count <= cols {
+                    var same = true
+                    for offset in 0..<needle.count where line[col + offset] != needle[offset] {
+                        same = false
+                        break
+                    }
+                    if same {
+                        let first = row * cols + col
+                        matches.append(first...(first + needle.count - 1))
+                        col += needle.count
+                    } else {
+                        col += 1
+                    }
+                }
+            }
+        }
+        let changed = matches.count != findMatches.count
+        findMatches = matches
+        revealMatch()
+        setNeedsDisplay()
+        if changed {
+            let count = matches.count
+            DispatchQueue.main.async { [weak self] in self?.onFindCount?(count) }
+        }
+    }
+
+    /// Moves an enlarged screen so the current match is in view.
+    private func revealMatch() {
+        if findMatches.isEmpty || zoom <= 1.01 || bounds.width <= 0 || state.cols <= 0 { return }
+        let current = ((findCurrent % findMatches.count) + findMatches.count) % findMatches.count
+        let match = findMatches[current]
+        let m = metrics(zoom: zoom)
+        let x = CGFloat(match.lowerBound % state.cols) * m.cellW
+        let y = CGFloat(match.lowerBound / state.cols) * m.cellH
+        let width = CGFloat(match.count) * m.cellW
+        var next = pan
+        if x < next.x { next.x = x - m.cellW }
+        if x + width > next.x + bounds.width { next.x = x + width + m.cellW - bounds.width }
+        if y < next.y { next.y = y }
+        if y + m.cellH > next.y + bounds.height { next.y = y + m.cellH - bounds.height }
+        pan = next
+        clampPan()
+        onViewChange?(zoom, pan)
+    }
+
+    // MARK: selection and clipboard
+
+    /// The buffer offset of the cell at a point; clamped moves a point outside onto the edge.
+    private func cellIndex(at point: CGPoint, clamped: Bool) -> Int? {
+        let g = grid()
+        if state.cols <= 0 || state.rows <= 0 || g.cellW <= 0 || g.cellH <= 0 { return nil }
+        var col = Int(((point.x - g.originX) / g.cellW).rounded(.down))
+        var row = Int(((point.y - g.originY) / g.cellH).rounded(.down))
+        if clamped {
+            col = min(max(col, 0), state.cols - 1)
+            row = min(max(row, 0), state.rows - 1)
+        } else if row < 0 || row >= state.rows || col < 0 || col >= state.cols {
+            return nil
+        }
+        return row * state.cols + col
+    }
+
+    /// The character of a cell; a blank for an empty or hidden one.
+    private func character(at index: Int) -> Character {
+        let cells = state.cells
+        let o = index * ScreenState.cellBytes
+        if index < 0 || o + 4 > cells.count { return " " }
+        let at = cells.startIndex + o
+        let code = UInt32(cells[at]) | UInt32(cells[at + 1]) << 8 | UInt32(cells[at + 2]) << 16 | UInt32(cells[at + 3]) << 24
+        guard code != 0, let scalar = Unicode.Scalar(code) else { return " " }
+        return Character(scalar)
+    }
+
+    /// The word at a cell: the run of non-blank cells around it on its row.
+    private func wordRange(around index: Int) -> ClosedRange<Int> {
+        let cols = max(state.cols, 1)
+        let rowStart = index / cols * cols
+        if character(at: index) == " " { return index...index }
+        var first = index
+        var last = index
+        while first > rowStart && character(at: first - 1) != " " { first -= 1 }
+        while last < rowStart + cols - 1 && character(at: last + 1) != " " { last += 1 }
+        return first...last
+    }
+
+    /// The text of a range of cells, one line per row, without the blanks at the line ends.
+    private func screenText(in range: ClosedRange<Int>) -> String {
+        let cols = max(state.cols, 1)
+        var lines: [String] = []
+        var row = range.lowerBound / cols
+        let lastRow = range.upperBound / cols
+        while row <= lastRow {
+            let from = max(range.lowerBound, row * cols)
+            let to = min(range.upperBound, row * cols + cols - 1)
+            var line = ""
+            if from <= to {
+                for index in from...to { line.append(character(at: index)) }
+            }
+            while line.hasSuffix(" ") { line.removeLast() }
+            lines.append(line)
+            row += 1
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    @objc private func handleHold(_ recognizer: UILongPressGestureRecognizer) {
+        let point = recognizer.location(in: self)
+        switch recognizer.state {
+        case .began:
+            if !isFirstResponder { becomeFirstResponder() }
+            if let index = cellIndex(at: point, clamped: false), character(at: index) != " " {
+                let word = wordRange(around: index)
+                heldWord = word
+                selection = word
+                UISelectionFeedbackGenerator().selectionChanged()
+            } else {
+                heldWord = nil
+                selection = nil
+            }
+            setNeedsDisplay()
+        case .changed:
+            guard let word = heldWord, let index = cellIndex(at: point, clamped: true) else { return }
+            selection = min(word.lowerBound, index)...max(word.upperBound, index)
+            setNeedsDisplay()
+        case .ended:
+            heldWord = nil
+            editMenu?.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
+        default:
+            heldWord = nil
+        }
+    }
+
+    private func copySelection() {
+        if let range = selection {
+            UIPasteboard.general.string = screenText(in: range)
+        }
+        selection = nil
+        setNeedsDisplay()
+    }
+
+    private func copyScreen() {
+        let count = state.rows * state.cols
+        if count > 0 {
+            UIPasteboard.general.string = screenText(in: 0...(count - 1))
+        }
+        selection = nil
+        setNeedsDisplay()
+    }
+
+    private func pasteClipboard() {
+        selection = nil
+        setNeedsDisplay()
+        if let text = UIPasteboard.general.string, !text.isEmpty {
+            onPaste?(text)
+        }
+    }
+
+    // MARK: keyboard
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    var hasText: Bool { true }
+
+    func insertText(_ text: String) {
+        switch text {
+        case "\n", "\r": onAction?("enter")
+        case "\t": onAction?("tab")
+        default: onText?(text)
+        }
+    }
+
+    func deleteBackward() { onAction?("backspace") }
+
+    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
+        var handled = false
+        for press in presses {
+            guard let key = press.key else { continue }
+            let shift = key.modifierFlags.contains(.shift)
+            if let n = TerminalCanvas.functionKey(key.keyCode) {
+                onPF?(shift ? n + 12 : n)
+                handled = true
+                continue
+            }
+            var action: String?
+            switch key.keyCode {
+            case .keyboardUpArrow: action = "up"
+            case .keyboardDownArrow: action = "down"
+            case .keyboardLeftArrow: action = "left"
+            case .keyboardRightArrow: action = "right"
+            case .keyboardPageUp: action = "pageUp"
+            case .keyboardPageDown: action = "pageDown"
+            case .keyboardHome: action = "home"
+            case .keyboardEnd: action = "endOfField"
+            case .keyboardDeleteForward: action = "delete"
+            case .keyboardInsert: action = "insert"
+            case .keyboardEscape: action = "attn"
+            case .keyboardTab: action = shift ? "backtab" : nil
+            case .keyboardLeftControl: action = "reset"
+            case .keyboardRightControl: action = "enter"
+            case .keypadEnter: action = "enter"
+            default: action = nil
+            }
+            if let action = action {
+                onAction?(action)
+                handled = true
+            }
+        }
+        if !handled { super.pressesBegan(presses, with: event) }
+    }
+
+    private static func functionKey(_ code: UIKeyboardHIDUsage) -> Int? {
+        switch code {
+        case .keyboardF1: return 1
+        case .keyboardF2: return 2
+        case .keyboardF3: return 3
+        case .keyboardF4: return 4
+        case .keyboardF5: return 5
+        case .keyboardF6: return 6
+        case .keyboardF7: return 7
+        case .keyboardF8: return 8
+        case .keyboardF9: return 9
+        case .keyboardF10: return 10
+        case .keyboardF11: return 11
+        case .keyboardF12: return 12
+        default: return nil
+        }
+    }
+}
+
+extension TerminalCanvas: UIEditMenuInteractionDelegate {
+    /// The menu after a long press: Copy for a selection, the whole screen, Paste.
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
+                             suggestedActions: [UIMenuElement]) -> UIMenu? {
+        var items: [UIMenuElement] = []
+        if selection != nil {
+            items.append(UIAction(title: "Copy") { [weak self] _ in self?.copySelection() })
+        }
+        items.append(UIAction(title: "Copy screen") { [weak self] _ in self?.copyScreen() })
+        if UIPasteboard.general.hasStrings {
+            items.append(UIAction(title: "Paste") { [weak self] _ in self?.pasteClipboard() })
+        }
+        return UIMenu(children: items)
+    }
+}
+
+/// SwiftUI wrapper of the canvas.
+struct TerminalView: UIViewRepresentable {
+    @ObservedObject var model: TerminalModel
+    var showKeyboard: Bool
+    /// The key bar to put on top of the keyboard.
+    var accessory: AnyView?
+    /// Use the app's own keyboard instead of the keyboard of iOS.
+    var ownKeyboard = false
+    /// Find on screen: the text, which match is current, and where the count goes.
+    var find = ""
+    var findIndex = 0
+    var onFindCount: ((Int) -> Void)?
+
+    final class Coordinator {
+        var host: UIHostingController<AnyView>?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        return Coordinator()
+    }
+
+    func makeUIView(context: Context) -> TerminalCanvas {
+        let view = TerminalCanvas(frame: .zero)
+        if let accessory = accessory {
+            let host = UIHostingController(rootView: accessory)
+            host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 50)
+            host.view.autoresizingMask = [.flexibleWidth]
+            host.view.backgroundColor = UIColor(white: 0.08, alpha: 1)
+            if #available(iOS 16.4, *) {
+                host.safeAreaRegions = []
+            }
+            context.coordinator.host = host
+            view.accessory = host.view
+        }
+        view.onText = { [weak model] text in model?.type(text) }
+        view.onAction = { [weak model] action in model?.press(action) }
+        view.onPF = { [weak model] n in model?.pressPF(n) }
+        view.onTap = { [weak model] row, col in
+            guard let model = model else { return }
+            if !model.tapHotspot(row: row, col: col) {
+                model.setCursor(row: row, col: col)
+            }
+        }
+        view.onPaste = { [weak model] text in model?.paste(text) }
+        view.restoreView(zoom: model.viewZoom, pan: model.viewPan)
+        view.onViewChange = { [weak model] zoom, pan in
+            model?.viewZoom = zoom
+            model?.viewPan = pan
+        }
+        return view
+    }
+
+    func updateUIView(_ view: TerminalCanvas, context: Context) {
+        if let accessory = accessory {
+            context.coordinator.host?.rootView = accessory
+        }
+        if ownKeyboard && view.ownKeyboard == nil {
+            let keyboard = TerminalKeyboard()
+            keyboard.target = view
+            keyboard.onAction = { [weak view] action in view?.onAction?(action) }
+            view.ownKeyboard = keyboard
+        } else if !ownKeyboard && view.ownKeyboard != nil {
+            view.ownKeyboard = nil
+        }
+        view.style = model.profile.style
+        view.state = model.screen
+        view.onFindCount = onFindCount
+        if view.findQuery != find { view.findQuery = find }
+        if view.findCurrent != findIndex { view.findCurrent = findIndex }
+        DispatchQueue.main.async {
+            if showKeyboard && !view.isFirstResponder {
+                view.becomeFirstResponder()
+            } else if !showKeyboard && view.isFirstResponder {
+                view.resignFirstResponder()
+            }
+        }
+    }
+}

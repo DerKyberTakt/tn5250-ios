@@ -1,0 +1,45 @@
+     A* SCANDSPF - barcode scan test: one entry field, the scans as a list.
+     A* Compile: CRTDSPF FILE(lib/SCANDSPF) SRCFILE(lib/QDDSSRC) RSTDSP(*YES)
+     A                                      DSPSIZ(24 80 *DS3)
+     A                                      INDARA
+     A                                      CA03(03 'Exit')
+     A                                      CA05(05 'Clear the list')
+     A* The list: newest scan first
+     A          R SFLREC                    SFL
+     A            SSEQ           5Y 0O 10  2EDTCDE(Z)
+     A            SCODE         30A  O 10  9
+     A            STYPE         10A  O 10 41
+     A            SCHECK        12A  O 10 53
+     A            STIME          8A  O 10 67
+     A          R SFLCTL                    SFLCTL(SFLREC)
+     A                                      SFLSIZ(0100)
+     A                                      SFLPAG(0012)
+     A                                      OVERLAY
+     A  31                                  SFLDSP
+     A  32                                  SFLDSPCTL
+     A  33                                  SFLCLR
+     A  34                                  SFLEND(*MORE)
+     A                                  1 31'Barcode Scan Test'
+     A                                      DSPATR(HI)
+     A                                  3  2'Scan or type a code, then Enter.'
+     A                                  5  2'Code . . . . . :'
+     A            CODE          30A  B  5 20
+     A                                  6  2'Scans so far . :'
+     A            COUNT          5Y 0O  6 20EDTCDE(Z)
+     A                                  7  2'Last scan  . . :'
+     A            RESULT        50A  O  7 20
+     A                                      DSPATR(HI)
+     A                                  9  2'  Seq'
+     A                                      DSPATR(UL)
+     A                                  9  9'Code                          '
+     A                                      DSPATR(UL)
+     A                                  9 41'Type      '
+     A                                      DSPATR(UL)
+     A                                  9 53'Check digit '
+     A                                      DSPATR(UL)
+     A                                  9 67'Time    '
+     A                                      DSPATR(UL)
+     A* The key line
+     A          R FOOTER
+     A                                 23  2'F3=Exit   F5=Clear the list'
+     A                                      COLOR(BLU)

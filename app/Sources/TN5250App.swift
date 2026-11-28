@@ -1,0 +1,548 @@
+import SwiftUI
+
+@main
+struct TN5250App: App {
+    @StateObject private var store = AppStore()
+    @StateObject private var sessions = SessionManager()
+
+    var body: some Scene {
+        WindowGroup {
+            RootView()
+                .environmentObject(store)
+                .environmentObject(sessions)
+                .preferredColorScheme(.dark)
+                .tint(AppColors.accent)
+        }
+    }
+}
+
+/// First start: the walkthrough. After that: the home screen, or the sessions when one is in front.
+struct RootView: View {
+    @EnvironmentObject var store: AppStore
+    @EnvironmentObject var sessions: SessionManager
+    @State private var hooksApplied = false
+
+    var body: some View {
+        Group {
+            if !store.onboarded {
+                OnboardingView()
+            } else if sessions.showingHome || sessions.sessions.isEmpty {
+                HomeView()
+            } else {
+                SessionContainer()
+            }
+        }
+        .onAppear(perform: applyTestHooks)
+        .fullScreenCover(item: $sessions.tool) { target in
+            ToolHost(target: target)
+                .preferredColorScheme(.dark)
+                .tint(AppColors.accent)
+        }
+        .sheet(item: $sessions.toolRequest) { request in
+            ToolSignOnSheet(request: request) { target in
+                // The sheet closes first; the tool comes up when it is gone.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+                    sessions.tool = target
+                }
+            }
+        }
+    }
+
+    /// Test variables for simulator runs in CI (a run with any TN5250_ variable keeps
+    /// nothing): TN5250_UITEST_SEED fills the home screen with sample connections;
+    /// TN5250_UITEST_DEMO=menu|source opens a built-in screen (no host);
+    /// TN5250_AUTOCONNECT=host[:port][,host[:port]] opens a session per entry
+    /// (as a 27x132 terminal with TN5250_UITEST_WIDE).
+    private func applyTestHooks() {
+        if hooksApplied { return }
+        hooksApplied = true
+        let env = ProcessInfo.processInfo.environment
+        if env["TN5250_UITEST_SEED"] != nil {
+            store.connections = RootView.sampleConnections()
+            store.onboarded = true
+        }
+        if env["TN5250_UITEST_KEYBOARD"] != nil {
+            store.ownKeyboard = true
+        }
+        if let kind = env["TN5250_UITEST_DEMO"] {
+            store.onboarded = true
+            var profile = ConnectionProfile()
+            profile.name = "Demo"
+            profile.host = "demo"
+            sessions.openDemo(profile, kind: kind)
+        }
+        if let targets = env["TN5250_AUTOCONNECT"], !targets.isEmpty {
+            store.onboarded = true
+            for (index, target) in targets.split(separator: ",").enumerated() {
+                let parts = target.split(separator: ":")
+                guard let host = parts.first else { continue }
+                var profile = ConnectionProfile()
+                profile.host = String(host)
+                profile.port = parts.count > 1 ? Int(parts[1]) ?? 23 : 23
+                profile.name = index == 0 ? "" : "Session \(index + 1)"
+                if index == 1 { profile.style.theme = .midnight }
+                profile.wide = env["TN5250_UITEST_WIDE"] != nil
+                sessions.open(profile, store: store)
+            }
+        }
+    }
+
+    private static func sampleConnections() -> [ConnectionProfile] {
+        var a = ConnectionProfile()
+        a.name = "Production"
+        a.host = "ibmi.example.com"
+        a.tls = true
+        a.port = 992
+        a.user = "DEMO"
+        a.savePassword = true
+        a.lastUsed = Date()
+        var b = ConnectionProfile()
+        b.name = "Development"
+        b.host = "dev.example.com"
+        b.user = "DEMO"
+        b.style.theme = .midnight
+        var c = ConnectionProfile()
+        c.name = "Warehouse"
+        c.host = "10.0.0.20"
+        c.style.theme = .paper
+        var d = ConnectionProfile()
+        d.host = "pub400.com"
+        d.style.theme = .amber
+        return [a, b, c, d]
+    }
+}
+
+// MARK: sessions
+
+/// The open sessions: a tab strip on top, the session in front below it.
+struct SessionContainer: View {
+    @EnvironmentObject var sessions: SessionManager
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SessionTabs()
+            if let model = sessions.active {
+                SessionView(model: model)
+                    .id(model.id)
+            }
+        }
+        .background(Color.black.ignoresSafeArea())
+    }
+}
+
+struct SessionTabs: View {
+    @EnvironmentObject var store: AppStore
+    @EnvironmentObject var sessions: SessionManager
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Button {
+                sessions.showingHome = true
+            } label: {
+                Image(systemName: "square.grid.2x2")
+                    .font(.system(size: 17))
+                    .frame(width: 40, height: 34)
+                    .background(Color(white: 0.16))
+                    .foregroundColor(.white)
+                    .cornerRadius(8)
+            }
+            .accessibilityLabel("Connections")
+            if let model = sessions.active {
+                // The tools of the connection in front: they use its host servers.
+                Menu {
+                    Button {
+                        sessions.openTool(.sql, profile: model.profile, store: store)
+                    } label: {
+                        Label(ToolKind.sql.title, systemImage: ToolKind.sql.icon)
+                    }
+                    Button {
+                        sessions.openTool(.files, profile: model.profile, store: store)
+                    } label: {
+                        Label(ToolKind.files.title, systemImage: ToolKind.files.icon)
+                    }
+                } label: {
+                    Image(systemName: "wrench.and.screwdriver")
+                        .font(.system(size: 16))
+                        .frame(width: 40, height: 34)
+                        .background(Color(white: 0.16))
+                        .foregroundColor(.white)
+                        .cornerRadius(8)
+                }
+                .accessibilityLabel("Tools")
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(sessions.sessions) { model in
+                        SessionTab(model: model, selected: model.id == sessions.active?.id)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 5)
+        .background(AppColors.bar)
+    }
+}
+
+struct SessionTab: View {
+    @EnvironmentObject var store: AppStore
+    @EnvironmentObject var sessions: SessionManager
+    @ObservedObject var model: TerminalModel
+    let selected: Bool
+    @State private var confirmClose = false
+    @State private var showMenu = false
+    @State private var renaming = false
+    @State private var newName = ""
+
+    private var dot: Color {
+        if model.connecting || model.waitingForOwner { return .yellow }
+        return model.status.connected ? .green : .red
+    }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(dot).frame(width: 8, height: 8)
+            Text(verbatim: model.letter)
+                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(Color(white: selected ? 0.5 : 0.3))
+                .cornerRadius(4)
+            Text(verbatim: model.title)
+                .font(.system(size: 14, weight: selected ? .semibold : .regular))
+                .lineLimit(1)
+            if !model.status.device.isEmpty {
+                // The device name tells two sessions of one connection apart.
+                Text(verbatim: model.status.device)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(Color(white: 0.65))
+                    .lineLimit(1)
+            }
+            Button {
+                if model.status.connected {
+                    confirmClose = true
+                } else {
+                    sessions.close(model)
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .frame(width: 24, height: 24)
+            }
+            .foregroundColor(Color(white: 0.7))
+            .accessibilityLabel("Close session")
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .padding(.vertical, 5)
+        .background(selected ? Color(white: 0.28) : Color(white: 0.14))
+        .foregroundColor(.white)
+        .cornerRadius(8)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            // A tap on the tab in front opens its menu; on another tab it brings that one up.
+            if selected {
+                showMenu = true
+            } else {
+                sessions.select(model)
+            }
+        }
+        .confirmationDialog("Session " + model.letter, isPresented: $showMenu, titleVisibility: .visible) {
+            Button("Rename session") {
+                newName = model.customTitle
+                renaming = true
+            }
+            if model.status.connected {
+                Button("Disconnect") { model.disconnect() }
+            } else {
+                Button("Reconnect") { sessions.start(model, store: store) }
+            }
+            Button("Close session", role: .destructive) {
+                if model.status.connected {
+                    confirmClose = true
+                } else {
+                    sessions.close(model)
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Rename session", isPresented: $renaming) {
+            TextField("Name", text: $newName)
+            Button("Save") {
+                model.customTitle = newName.trimmingCharacters(in: .whitespaces)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The name on the tab. Leave it empty to use the connection's name.")
+        }
+        .confirmationDialog("Close this session?", isPresented: $confirmClose, titleVisibility: .visible) {
+            Button("Disconnect and close", role: .destructive) { sessions.close(model) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The connection to the host ends. A job that is running there may be ended by the system.")
+        }
+    }
+}
+
+/// One session: the find bar when it is open, the 5250 screen, the status line, the key bar.
+struct SessionView: View {
+    @EnvironmentObject var store: AppStore
+    @EnvironmentObject var sessions: SessionManager
+    @ObservedObject var model: TerminalModel
+    @State private var showKeyboard = true
+    @State private var showScanner = false
+    @State private var finding = false
+    @State private var findText = ""
+    @State private var findIndex = 0
+    @State private var findCount = 0
+    @FocusState private var findFocused: Bool
+
+    /// The keyboard is wanted and the session can take keys. The find bar has the keyboard
+    /// while it is open, the scanner while its sheet is up.
+    private var keyboardUp: Bool {
+        return showKeyboard && model.status.connected && !showScanner && !finding
+    }
+
+    private var keyBar: some View {
+        KeyBar(model: model, showKeyboard: $showKeyboard, onScan: { showScanner = true }, onFind: openFind)
+            .environmentObject(store)
+            .environmentObject(sessions)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if finding {
+                findBar
+            }
+            ZStack {
+                // With the keyboard up, the key bar rides on top of it (the system places
+                // it there in every orientation); without it, the bar is at the bottom.
+                TerminalView(model: model, showKeyboard: keyboardUp, accessory: AnyView(keyBar),
+                             ownKeyboard: store.ownKeyboard,
+                             find: finding ? findText : "", findIndex: findIndex,
+                             onFindCount: { count in findCount = count })
+                if !model.status.connected {
+                    SessionOverlay(model: model)
+                }
+            }
+            .background(Color(uiColor: Palette.of(model.profile.style).background))
+            StatusBar(model: model)
+            if !keyboardUp {
+                keyBar
+            }
+        }
+        .sheet(isPresented: $showScanner) {
+            ScannerSheet(model: model)
+                .environmentObject(store)
+                .environmentObject(sessions)
+        }
+        .onAppear {
+            // TN5250_UITEST_FIND=text opens the find bar with that text (pictures in CI).
+            if let text = ProcessInfo.processInfo.environment["TN5250_UITEST_FIND"], !finding {
+                finding = true
+                findText = text
+            }
+        }
+    }
+
+    private func openFind() {
+        finding = true
+        findIndex = 0
+        findFocused = true
+    }
+
+    private func closeFind() {
+        finding = false
+        findFocused = false
+        findText = ""
+        findCount = 0
+    }
+
+    /// Find on screen: the text, where the current match stands, previous, next, close.
+    /// A new screen is searched again, so a text can be followed page after page.
+    private var findBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundColor(.secondary)
+            TextField("Find on screen", text: $findText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .focused($findFocused)
+                .submitLabel(.search)
+                .onSubmit {
+                    findIndex += 1
+                    findFocused = true
+                }
+                .onChange(of: findText) { _ in findIndex = 0 }
+            Text(verbatim: findCount == 0 ? (findText.isEmpty ? "" : "none") :
+                "\(((findIndex % findCount) + findCount) % findCount + 1) of \(findCount)")
+                .font(.system(size: 13, design: .monospaced))
+                .foregroundColor(findCount == 0 && !findText.isEmpty ? .red : .secondary)
+            Button {
+                findIndex -= 1
+            } label: {
+                Image(systemName: "chevron.up")
+            }
+            .disabled(findCount == 0)
+            .accessibilityLabel("Previous match")
+            Button {
+                findIndex += 1
+            } label: {
+                Image(systemName: "chevron.down")
+            }
+            .disabled(findCount == 0)
+            .accessibilityLabel("Next match")
+            Button {
+                closeFind()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .foregroundColor(.secondary)
+            }
+            .accessibilityLabel("Close find")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color(white: 0.14))
+    }
+}
+
+/// Shown over the screen while a session is not connected: progress, or what happened and
+/// the way back.
+struct SessionOverlay: View {
+    @EnvironmentObject var store: AppStore
+    @EnvironmentObject var sessions: SessionManager
+    @ObservedObject var model: TerminalModel
+
+    private var failed: Bool { return !model.lastError.isEmpty }
+
+    private var detail: String {
+        if failed { return model.lastError }
+        let reason = model.status.closedReason
+        return reason == "Disconnected" ? "" : reason
+    }
+
+    var body: some View {
+        VStack(spacing: 14) {
+            if model.connecting || model.waitingForOwner {
+                ProgressView()
+                Text(verbatim: "Connecting to " + model.profile.host)
+                    .font(.headline)
+            } else {
+                Image(systemName: failed ? "exclamationmark.triangle.fill" : "bolt.horizontal.circle")
+                    .font(.system(size: 34))
+                    .foregroundColor(failed ? .orange : .secondary)
+                Text(failed ? "Could not connect" : "Disconnected")
+                    .font(.headline)
+                if !detail.isEmpty {
+                    Text(verbatim: detail)
+                        .font(.subheadline)
+                        .foregroundColor(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                HStack(spacing: 12) {
+                    Button(failed ? "Try again" : "Reconnect") {
+                        sessions.start(model, store: store)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    Button("Close") {
+                        sessions.close(model)
+                    }
+                    .buttonStyle(.bordered)
+                }
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: 420)
+        .background(Color(white: 0.1).opacity(0.96))
+        .cornerRadius(16)
+        .padding()
+    }
+}
+
+struct StatusBar: View {
+    @ObservedObject var model: TerminalModel
+
+    private var left: String {
+        let st = model.status
+        if !st.connected { return st.closedReason.isEmpty ? "Not connected" : st.closedReason }
+        switch st.inhibited {
+        case "system": return "X SYSTEM"
+        case "error": return st.message.isEmpty ? "X II" : "X II  " + st.message
+        default: return st.message
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(verbatim: left)
+                .foregroundColor(model.status.inhibited == "error" || !model.status.connected ? .red : .white)
+                .lineLimit(1)
+            Spacer()
+            if model.status.messageWaiting { Text("MW").foregroundColor(.yellow) }
+            if model.status.insert { Text("INS").foregroundColor(.yellow) }
+            Text(verbatim: "\(model.screen.rows)x\(model.screen.cols)").foregroundColor(.gray)
+            Text(verbatim: model.status.device).foregroundColor(.gray)
+            Text(verbatim: "\(model.screen.cursorRow + 1)/\(model.screen.cursorCol + 1)").foregroundColor(.gray)
+        }
+        .font(.system(size: 12, design: .monospaced))
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(Color(white: 0.12))
+    }
+}
+
+struct KeyBar: View {
+    @EnvironmentObject var store: AppStore
+    @EnvironmentObject var sessions: SessionManager
+    @ObservedObject var model: TerminalModel
+    @Binding var showKeyboard: Bool
+    var onScan: () -> Void = {}
+    var onFind: () -> Void = {}
+
+    private let actions: [(String, String)] = [
+        ("Enter", "enter"), ("Tab", "tab"), ("BkTab", "backtab"), ("FldExit", "fieldExit"),
+        ("Reset", "reset"), ("PgUp", "pageUp"), ("PgDn", "pageDown"), ("Attn", "attn"),
+        ("SysRq", "sysreq"), ("Help", "help"),
+    ]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                key(showKeyboard ? "Hide kbd" : "Keyboard") { showKeyboard.toggle() }
+                if model.onSignonScreen && model.hasSavedPassword {
+                    key("Sign on", highlighted: true) { sessions.signOn(model, store: store) }
+                }
+                ForEach(actions, id: \.1) { item in
+                    if item.1 == "help" {
+                        // Find and the scanner sit to the right, before Help.
+                        key("Find", action: onFind)
+                        key("Scan", action: onScan)
+                    }
+                    key(item.0) { model.press(item.1) }
+                }
+                if model.profile.style.showFunctionKeys {
+                    ForEach(1...24, id: \.self) { n in
+                        key("F\(n)") { model.pressPF(n) }
+                    }
+                }
+                key("Disconnect") { model.disconnect() }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+        }
+        .background(AppColors.bar)
+    }
+
+    private func key(_ title: String, highlighted: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(verbatim: title)
+                .font(.system(size: 14, weight: .medium, design: .monospaced))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .frame(minWidth: 44)
+                .background(highlighted ? AppColors.accent : Color(white: 0.22))
+                .foregroundColor(highlighted ? .black : .white)
+                .cornerRadius(6)
+        }
+    }
+}

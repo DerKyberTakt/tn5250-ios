@@ -1,0 +1,49 @@
+# XcodeGen project: `xcodegen generate` in this folder writes TN5250.xcodeproj.
+# Frameworks/Mobile.xcframework is the Go core, built with gomobile (see the workflow).
+name: TN5250
+options:
+  bundleIdPrefix: io.github.derkybertakt
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+targets:
+  TN5250:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+      - Resources
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: TN5250
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UILaunchScreen: {}
+        LSRequiresIPhoneOS: true
+        ITSAppUsesNonExemptEncryption: false
+        NSCameraUsageDescription: TN5250 uses the camera to scan barcodes into the 5250 screen.
+        NSFaceIDUsageDescription: TN5250 asks for Face ID before it types a saved password into a sign-on screen.
+        NSLocalNetworkUsageDescription: TN5250 connects to the IBM i hosts you enter, which may be on your local network.
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.derkybertakt.tn5250-ios
+        MARKETING_VERSION: "0.8.0"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        OTHER_LDFLAGS: "-lresolv"
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
+    dependencies:
+      - framework: Frameworks/Mobile.xcframework
+        embed: false
