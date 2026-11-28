@@ -19,6 +19,10 @@ Free, without ads, accounts or telemetry.
 
 - 5250 display sessions over Telnet, plain or TLS, 24 x 80 and 27 x 132.
 - Several sessions at once, in tabs with a letter each (A, B, C); a tab can be renamed.
+  On an iPad two sessions can stand side by side.
+- The enhanced 5250 interface, as an option per connection: windows, radio buttons,
+  check boxes, push buttons, menu bars and scroll bars of a program are drawn as
+  controls and answer to a tap.
 - Workstation names: assigned by the system, or your own, with a letter or number per
   session and the next name when one is in use.
 - Western and Central European, Greek, Cyrillic and Turkish host code pages, with their
@@ -33,6 +37,8 @@ Free, without ads, accounts or telemetry.
 - A key bar with the 5250 keys that sits on the keyboard.
 - An optional compact keyboard of its own (English, US) with a number row and arrow keys.
 - Haptic feedback where a 5250 terminal makes a sound.
+- A short look at another app keeps the sessions; one that was lost in the background
+  is connected again on return. The screen can stay on while a session is in front.
 
 **Signing on**
 
@@ -54,9 +60,8 @@ Free, without ads, accounts or telemetry.
 
 ## What it does not do yet
 
-- The enhanced (graphical) 5250 interface.
-- Sessions in the background: iOS suspends an app shortly after you leave it. A dropped
-  session shows Reconnect.
+- Sessions that live on in the background: iOS suspends an app about half a minute
+  after you leave it, and the host may end a session that stays silent.
 - Double-byte languages (Japanese, Chinese, Korean).
 - Printer sessions.
 
@@ -73,7 +78,7 @@ only; nothing is recorded or sent anywhere but into the 5250 field.
 |---|---|
 | `core/` | Go. The 5250 engine (`internal/tn5250`), the Telnet client, EBCDIC tables, the host-server clients for SQL, commands and files (`internal/hostserver`), the script runner, and `mobile/`: the surface the app sees, bound with [gomobile](https://pkg.go.dev/golang.org/x/mobile/cmd/gomobile) into `Mobile.xcframework`. |
 | `app/` | Swift: SwiftUI, plus UIKit for the 5250 screen and the keyboard. `project.yml` is the [XcodeGen](https://github.com/yonaskolb/XcodeGen) definition; the Xcode project is generated, not committed. |
-| `test-host/` | Small IBM i programs to test against, for example a barcode scan test. |
+| `test-host/` | Small IBM i programs to test against: a barcode scan test, screens of the enhanced interface. |
 | `.github/workflows/` | The build: a simulator job that also takes a picture of every screen, and a job that signs and uploads to TestFlight on a `swift-v*` tag. |
 
 The engine is tested without a host: recorded 5250 data streams and fake host servers.
@@ -101,6 +106,10 @@ Tests against a real system use [PUB400.COM](https://pub400.com), a public IBM i
 - [tn5250-terminal](https://github.com/DerKyberTakt/tn5250-terminal): the terminal as a VS Code extension.
 - [tn5250-desktop](https://github.com/DerKyberTakt/tn5250-desktop): the desktop app for Windows, macOS and Linux.
 - [tn5250-tui](https://github.com/DerKyberTakt/tn5250-tui): the terminal for the console, where the Go engine comes from.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

@@ -113,6 +113,13 @@ type screen struct {
 	cursor     int
 	// errorRow is the 0-based row used for error messages (Write Error Code).
 	errorRow int
+	// windows are the open GUI windows, oldest first (enhanced interface).
+	windows []*guiWindow
+	// scrollBars are the scroll bars defined by the host, in screen order.
+	scrollBars []*guiScrollBar
+	// selections are the selection fields (menu bars, choice fields, push buttons) defined by
+	// the host, in screen order.
+	selections []*guiSelection
 }
 
 func newScreen() *screen {
@@ -127,6 +134,9 @@ func (s *screen) setSize(rows, cols int) {
 	s.rows, s.cols = rows, cols
 	s.buffer = make([]byte, rows*cols)
 	s.fields = nil
+	s.windows = nil
+	s.scrollBars = nil
+	s.selections = nil
 	s.cursor = 0
 	s.errorRow = rows - 1
 }
@@ -136,11 +146,19 @@ func (s *screen) clear() {
 		s.buffer[i] = 0
 	}
 	s.fields = nil
+	s.windows = nil
+	s.scrollBars = nil
+	s.selections = nil
 	s.cursor = 0
 }
 
-// clearFormatTable starts a new format (SOH, Clear Format Table): the fields go.
-func (s *screen) clearFormatTable() { s.fields = nil }
+// clearFormatTable starts a new format (SOH, Clear Format Table): the fields go, and with them
+// the scroll bars and selection fields, which are format table entries too.
+func (s *screen) clearFormatTable() {
+	s.fields = nil
+	s.scrollBars = nil
+	s.selections = nil
+}
 
 func (s *screen) addr(row, col int) int { return row*s.cols + col }
 func (s *screen) rowOf(addr int) int    { return addr / s.cols }
@@ -290,6 +308,16 @@ type Snapshot struct {
 	Cursor struct{ Row, Col int }
 	// Seq increases on every change of the screen or status (agents poll on it).
 	Seq uint64
+	// Windows are the open GUI windows of the enhanced interface, oldest first (nil without).
+	Windows []GUIWindow
+	// ScrollBars are the host scroll bars of the enhanced interface, in screen order.
+	ScrollBars []GUIScrollBar
+	// Selections are the selection fields (menu bars, choice fields, push buttons) of the
+	// enhanced interface, in screen order.
+	Selections []GUISelection
+	// MouseEvents are the pointer event codes the host programmed (Programmable Mouse Buttons
+	// table, first event of each entry); a UI reports only these through Session.MouseEvent.
+	MouseEvents []int
 }
 
 // RowText is the text of one 0-based row (len == Cols runes), "" outside the screen.
@@ -356,5 +384,6 @@ func (s *screen) snapshot(cp *ebcdic.CodePage) Snapshot {
 	}
 	snap.Cursor.Row = s.rowOf(s.cursor)
 	snap.Cursor.Col = s.colOf(s.cursor)
+	snap.guiSnapshot(s)
 	return snap
 }

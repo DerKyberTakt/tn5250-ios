@@ -25,6 +25,12 @@ type Options struct {
 	// NoTypeAhead turns type-ahead off. By default (false) keys pressed while the keyboard is
 	// locked (X SYSTEM) are kept and replayed when the host unlocks it, as ACS does.
 	NoTypeAhead bool
+	// Enhanced answers the host's Query as an enhanced-interface display (67 bytes) and turns
+	// on its structured fields: windows, scroll bars, selection fields, Write Data and the
+	// Programmable Mouse Buttons table, with the keyboard and pointer behaviour that goes with
+	// them (see Session.Click). False, the default, answers as a plain 5250 display and the
+	// host draws windows and menus as text.
+	Enhanced bool
 }
 
 // Events are the callbacks of a Session; every field is optional. They run after the session's
@@ -113,6 +119,7 @@ func New(o Options, ev Events) (*Session, error) {
 	s.screen = newScreen()
 	s.state = newTerminalState()
 	s.proc = newProcessor(s.screen, s.state, s.terminalType, cp, s.alarm, s.traceFunc())
+	s.proc.enhanced = o.Enhanced
 	s.kb = newKeyboard(s.screen, s.state, s.proc, cp, func(opcode, flags1 byte, data []byte) {
 		s.sendRecord(opcode, flags1, data, s.proc.takeSecretRanges())
 	})
@@ -227,10 +234,12 @@ func (s *Session) Type(text string) {
 }
 
 // SetCursor moves the cursor (0-based row and column); it also leaves an operator error state.
-// A position outside the screen is ignored.
+// A position outside the screen is ignored, and so is one outside the window that restricts the
+// cursor (enhanced interface). It only moves the cursor: Click is the pointer use that also
+// presses choices, buttons and scroll bars.
 func (s *Session) SetCursor(row, col int) {
 	s.do(func() {
-		if row < 0 || col < 0 || row >= s.screen.rows || col >= s.screen.cols {
+		if row < 0 || col < 0 || row >= s.screen.rows || col >= s.screen.cols || !s.screen.cursorAllowed(s.screen.addr(row, col)) {
 			return
 		}
 		s.kb.clearError()
@@ -257,6 +266,7 @@ func (s *Session) enqueue(k queuedKey) bool {
 // it again (an AID key) and leaves the rest for the next unlock; an operator error or host
 // error message discards the rest, as ACS does.
 func (s *Session) drainQueue() {
+	s.kb.flushQueuedMouse()
 	for len(s.queue) > 0 && s.state.inputInhibited == inhibitNone {
 		k := s.queue[0]
 		s.queue = s.queue[1:]
@@ -277,6 +287,9 @@ func (s *Session) Snapshot() Snapshot {
 	defer s.mu.Unlock()
 	snap := s.screen.snapshot(s.cp)
 	snap.Seq = s.seq
+	for _, d := range s.state.mouseButtons {
+		snap.MouseEvents = append(snap.MouseEvents, d.first)
+	}
 	return snap
 }
 

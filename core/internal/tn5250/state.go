@@ -42,6 +42,14 @@ type terminalState struct {
 	// means Fn sends only the cursor and AID, no field data. From the Start of Header order's
 	// command key bytes; 0 when the header did not carry them.
 	caKeys uint32
+	// mouseButtons is the Programmable Mouse Buttons table (enhanced interface); empty = no
+	// pointer events go to the host.
+	mouseButtons []mouseButtonDef
+	// pendingMouse is a two-event sequence whose leading edge happened.
+	pendingMouse *pendingMouse
+	// queuedMouse is a single event kept while the keyboard was locked (definition flag), sent
+	// on unlock.
+	queuedMouse *pendingMouse
 }
 
 func newTerminalState() *terminalState {
@@ -61,4 +69,7 @@ func (t *terminalState) reset() {
 	t.cursorPastEnd = false
 	t.autoAdvanced = false
 	t.caKeys = 0
+	t.mouseButtons = nil
+	t.pendingMouse = nil
+	t.queuedMouse = nil
 }

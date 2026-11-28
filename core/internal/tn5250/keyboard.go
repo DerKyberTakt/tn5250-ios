@@ -1,6 +1,7 @@
 package tn5250
 
 import (
+	"sort"
 	"strconv"
 	"strings"
 	"unicode"
@@ -225,6 +226,12 @@ func (k *keyboard) press(action Action) {
 	if k.state.inputInhibited != inhibitNone {
 		return
 	}
+	// A keystroke cancels a programmable two-event mouse sequence that was started.
+	k.state.pendingMouse = nil
+	// Inside a selection field most keys mean something else (choice navigation, select).
+	if k.selectionKey(action) {
+		return
+	}
 	// Every key ends the past-the-end / just-auto-advanced states; the handlers below still
 	// see what they were when the key arrived.
 	k.pastEnd = k.state.cursorPastEnd
@@ -348,42 +355,107 @@ func (k *keyboard) currentField() *field {
 	return nil
 }
 
-// stops are the places Tab / Field Advance may stop: the input fields in screen order.
-func (k *keyboard) stops() []*field { return k.inputFields() }
+// stop is a place Tab / Field Advance stops at: an input field or a selection field.
+type stop struct {
+	start int
+	f     *field
+	sel   *guiSelection
+}
 
-func (k *keyboard) firstField() *field {
+// selectionStart is the cell of a selection field's first cursor-accepting choice (-1 if none).
+func (k *keyboard) selectionStart(sel *guiSelection) int {
+	first := firstCursorChoice(sel, false)
+	if first < 0 {
+		return -1
+	}
+	c := sel.choices[first]
+	return k.screen.addr(c.row, c.textCol)
+}
+
+// stops are the places Tab / Field Advance may stop: the input fields and selection fields the
+// cursor may reach (all of them, or those inside a window that restricts the cursor), in screen
+// order. A selection field counts at its first cursor-accepting choice.
+func (k *keyboard) stops() []*stop {
+	s := k.screen
+	var out []*stop
+	for _, f := range k.inputFields() {
+		out = append(out, &stop{start: f.start, f: f})
+	}
+	for _, sel := range s.selections {
+		if start := k.selectionStart(sel); start >= 0 {
+			out = append(out, &stop{start: start, sel: sel})
+		}
+	}
+	kept := out[:0]
+	for _, st := range out {
+		if s.cursorAllowed(st.start) {
+			kept = append(kept, st)
+		}
+	}
+	sort.SliceStable(kept, func(i, j int) bool { return kept[i].start < kept[j].start })
+	return kept
+}
+
+func (k *keyboard) stopContains(st *stop, addr int) bool {
+	if st.f != nil {
+		return st.f.contains(addr)
+	}
+	hit, ok := k.screen.selectionAt(addr)
+	return ok && hit.sel == st.sel
+}
+
+func (k *keyboard) firstField() *stop {
 	if st := k.stops(); len(st) > 0 {
 		return st[0]
 	}
 	return nil
 }
 
-// progressionTarget is the field a cursor progression FCW on the field the cursor leaves
-// points at, if any. The host numbers every field (bypass ones included) in screen order.
-func (k *keyboard) progressionTarget(from int) *field {
+// numberedStops is every field the host numbers for cursor progression: the fields in screen
+// order, bypass ones included, and a selection field counting once.
+func (k *keyboard) numberedStops() []*stop {
+	s := k.screen
+	var out []*stop
+	for _, f := range s.fields {
+		out = append(out, &stop{start: f.start, f: f})
+	}
+	for _, sel := range s.selections {
+		if start := k.selectionStart(sel); start >= 0 {
+			out = append(out, &stop{start: start, sel: sel})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].start < out[j].start })
+	return out
+}
+
+// progressionTarget is the stop a cursor progression FCW on the field the cursor leaves points
+// at, if any. The host numbers every field (bypass ones included) in screen order.
+func (k *keyboard) progressionTarget(from int) *stop {
 	f := k.screen.fieldAt(from)
 	if f == nil || f.bypass() {
 		return nil
 	}
 	n := f.cursorProgression()
-	if n == 0 || n > len(k.screen.fields) {
+	if n == 0 {
 		return nil
 	}
-	if target := k.screen.fields[n-1]; !target.bypass() {
+	numbered := k.numberedStops()
+	if n > len(numbered) {
+		return nil
+	}
+	if target := numbered[n-1]; target.sel != nil || !target.f.bypass() {
 		return target
 	}
 	return nil
 }
 
-func (k *keyboard) nextField(from int) *field {
+func (k *keyboard) nextField(from int) *stop {
 	if t := k.progressionTarget(from); t != nil {
 		return t
 	}
 	stops := k.stops()
-	for _, st := range stops {
-		if st.start > from && !st.contains(from) {
-			return st
-		}
+	if st := k.stopAfter(from, stops); st != nil {
+		return st
 	}
 	if len(stops) > 0 {
 		return stops[0]
@@ -391,21 +463,32 @@ func (k *keyboard) nextField(from int) *field {
 	return nil
 }
 
-func (k *keyboard) prevField(from int) *field {
+// stopAfter is the first stop after the one that holds from, in screen order; nil after the
+// last one.
+func (k *keyboard) stopAfter(from int, stops []*stop) *stop {
+	for _, st := range stops {
+		if st.start > from && !k.stopContains(st, from) {
+			return st
+		}
+	}
+	return nil
+}
+
+func (k *keyboard) prevField(from int) *stop {
 	stops := k.stops()
 	// Backward out of a field that is the target of a cursor progression: back to its source.
-	for i, f := range k.screen.fields {
-		if f.contains(from) {
+	for i, st := range k.numberedStops() {
+		if k.stopContains(st, from) {
 			for _, src := range k.screen.fields {
 				if !src.bypass() && src.cursorProgression() == i+1 {
-					return src
+					return &stop{start: src.start, f: src}
 				}
 			}
 			break
 		}
 	}
 	for i := len(stops) - 1; i >= 0; i-- {
-		if stops[i].start < from && !stops[i].contains(from) {
+		if stops[i].start < from && !k.stopContains(stops[i], from) {
 			return stops[i]
 		}
 	}
@@ -415,18 +498,45 @@ func (k *keyboard) prevField(from int) *field {
 	return nil
 }
 
-// moveToField moves to the first cell of a field.
-func (k *keyboard) moveToField(f *field) {
-	if f == nil {
+// moveToField moves to a stop: the first cell of an input field, or the first (or last) choice
+// of a selection field.
+func (k *keyboard) moveToField(st *stop, fromEnd ...bool) {
+	if st == nil {
 		return
 	}
-	k.screen.cursor = f.start
+	k.leaveSelection()
+	if st.sel != nil {
+		end := len(fromEnd) > 0 && fromEnd[0] && st.sel.charAdvance
+		k.enterSelection(st.sel, firstCursorChoice(st.sel, end))
+		return
+	}
+	k.screen.cursor = st.start
 }
 
-// moveCursor moves the cursor by delta cells, wrapping around the screen.
+// moveCursor moves the cursor by delta cells, wrapping around the screen; inside a window that
+// restricts the cursor it wraps within the window's usable area instead.
 func (k *keyboard) moveCursor(delta int) {
-	size := k.screen.size()
-	k.screen.cursor = ((k.screen.cursor+delta)%size + size) % size
+	s := k.screen
+	b, ok := s.cursorBounds()
+	if !ok {
+		size := s.size()
+		s.cursor = ((s.cursor+delta)%size + size) % size
+		return
+	}
+	w := b.right - b.left + 1
+	h := b.bottom - b.top + 1
+	row := min(max(s.rowOf(s.cursor), b.top), b.bottom) - b.top
+	col := min(max(s.colOf(s.cursor), b.left), b.right) - b.left
+	if abs(delta) >= s.cols && delta%s.cols == 0 {
+		row = ((row+delta/s.cols)%h + h) % h
+	} else {
+		flat := row*w + col + delta
+		n := w * h
+		p := (flat%n + n) % n
+		row = p / w
+		col = p % w
+	}
+	s.cursor = s.addr(b.top+row, b.left+col)
 }
 
 // isBlankCell is a cell that separates words: null, blank or a field attribute.
@@ -465,15 +575,16 @@ func (k *keyboard) backtab() {
 		k.screen.cursor = f.start
 		return
 	}
-	k.moveToField(k.prevField(k.screen.cursor))
+	k.moveToField(k.prevField(k.screen.cursor), true)
 }
 
 func (k *keyboard) newline() {
 	s := k.screen
+	k.leaveSelection()
 	row := (s.rowOf(s.cursor) + 1) % s.rows
 	s.cursor = s.addr(row, 0)
 	if k.currentField() == nil {
-		var next *field
+		var next *stop
 		for _, st := range k.stops() {
 			if st.start >= s.cursor {
 				next = st
@@ -530,6 +641,9 @@ func fillCells(bs []byte, from int, b byte) {
 
 func (k *keyboard) typeChar(ch rune) {
 	if k.state.inputInhibited != inhibitNone {
+		return
+	}
+	if k.selectionType(ch) {
 		return
 	}
 	s := k.screen

@@ -64,6 +64,8 @@ type Terminal struct {
 	conn    *client.Conn
 	demo    bool // the built-in screen is shown: no socket, but "connected" for the app
 	plain   bool // source colouring is switched off
+	// enhanced asks for the enhanced 5250 interface at the next Connect (see SetEnhanced).
+	enhanced bool
 }
 
 // NewTerminal makes a terminal that is not connected yet.
@@ -84,7 +86,10 @@ func (t *Terminal) Connect(host string, port int, useTLS, trustAnyCertificate, w
 	var connMu sync.Mutex
 	var early [][]byte // frames the session wants to send before Dial has returned
 
-	session, err := tn5250.New(tn5250.Options{ScreenSize: size, CodePage: codePage, DeviceName: deviceName}, tn5250.Events{
+	t.mu.Lock()
+	enhanced := t.enhanced
+	t.mu.Unlock()
+	session, err := tn5250.New(tn5250.Options{ScreenSize: size, CodePage: codePage, DeviceName: deviceName, Enhanced: enhanced}, tn5250.Events{
 		Send: func(b, _ []byte) {
 			connMu.Lock()
 			c := conn
@@ -164,6 +169,17 @@ func (t *Terminal) Close() {
 	t.closeWith(nil)
 }
 
+// Probe sends a telnet no-operation (IAC NOP). The host ignores it; a connection that died
+// while the app was paused answers with an error, so Closed comes now and not at the next key.
+func (t *Terminal) Probe() {
+	t.mu.Lock()
+	c := t.conn
+	t.mu.Unlock()
+	if c != nil {
+		_ = c.Write([]byte{0xff, 0xf1})
+	}
+}
+
 // Connected reports whether the socket is open.
 func (t *Terminal) Connected() bool {
 	t.mu.Lock()
@@ -197,7 +213,8 @@ func (t *Terminal) Cols() int {
 
 // Cells returns the screen, CellBytes bytes per cell in row order: the character as a
 // little-endian 32-bit code point, the colour number, the flag bits, the raw 5250
-// attribute byte and one spare byte. Empty before the first connection.
+// attribute byte and a byte whose bit FlagControl says that a control of the enhanced
+// interface is drawn in place of the cell (see Gui). Empty before the first connection.
 func (t *Terminal) Cells() []byte {
 	t.mu.Lock()
 	s, plain := t.session, t.plain
@@ -210,6 +227,7 @@ func (t *Terminal) Cells() []byte {
 	if !plain {
 		colourSource(out, snap.Highlight())
 	}
+	markControls(out, snap)
 	return out
 }
 

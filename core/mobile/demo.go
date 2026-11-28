@@ -9,12 +9,13 @@ import (
 
 // Demo puts a built-in screen on the terminal without a host: the look of the screen, its
 // hotspots, the source colours and the keyboard can be shown (and photographed in a
-// simulator run) with no network. kind is "menu" (a main menu, the default) or "source"
-// (a source member in SEU). Nothing answers: a key that asks the host leaves the keyboard
-// locked.
+// simulator run) with no network. kind is "menu" (a main menu, the default), "source"
+// (a source member in SEU) or "window" (the enhanced interface: a list with a scroll bar
+// under a window with radio buttons and push buttons). Nothing answers: a key that asks
+// the host leaves the keyboard locked.
 func (t *Terminal) Demo(kind string) error {
 	t.Close()
-	session, err := tn5250.New(tn5250.Options{ScreenSize: "24x80", CodePage: 37}, tn5250.Events{
+	session, err := tn5250.New(tn5250.Options{ScreenSize: "24x80", CodePage: 37, Enhanced: kind == "window"}, tn5250.Events{
 		Send:   func(_, _ []byte) {},
 		Update: func() { t.listener.ScreenChanged() },
 		Alarm:  func() { t.listener.Alarm() },
@@ -22,9 +23,13 @@ func (t *Terminal) Demo(kind string) error {
 	if err != nil {
 		return err
 	}
-	if kind == "source" {
+	switch kind {
+	case "source":
 		session.Feed(demoSource())
-	} else {
+	case "window":
+		session.Feed(demoWindow())
+		session.Click(11, 37) // the second radio button is the chosen one
+	default:
 		session.Feed(demoMenu())
 	}
 	t.mu.Lock()
@@ -148,4 +153,69 @@ func demoSource() []byte {
 	d.text(23, 1, demoBlue, "F3=Exit   F5=Refresh   F9=Retrieve   F10=Cursor   F11=Toggle   F12=Cancel")
 	d.text(24, 1, demoBlue, "F16=Repeat find       F24=More keys")
 	return d.record(2, 9)
+}
+
+// wdsf appends a Write to Display Structured Field order of class D9 with the given type.
+func (d *demoScreen) wdsf(kind byte, body ...byte) {
+	n := len(body) + 4
+	d.p = append(d.p, 0x15, byte(n>>8), byte(n), 0xd9, kind)
+	d.p = append(d.p, body...)
+}
+
+// choice is the choice text minor structure of a selection field; aid is the key a push
+// button sends (0 = none).
+func (d *demoScreen) choice(text string, aid byte) []byte {
+	flags := byte(0)
+	extra := []byte{}
+	if aid != 0 {
+		flags |= 0x04
+		extra = append(extra, aid)
+	}
+	body := append([]byte{0x10, flags, 0x00, 0x80}, extra...)
+	body = append(body, d.cp.EncodeString(text)...)
+	return append([]byte{byte(len(body) + 1)}, body...)
+}
+
+// demoWindow is a list with a scroll bar and, on top of it, a window with a title, radio
+// buttons and two push buttons: what a program with DDS windows and selection fields sends
+// to a terminal with the enhanced interface.
+func demoWindow() []byte {
+	d := newDemoScreen()
+	d.text(1, 31, demoWhite, "Work with Orders")
+	d.text(3, 2, demoBlue, "Opt  Order    Customer                    Amount   Status")
+	customers := []string{"Northwind Traders", "Blue Harbor Foods", "Alpine Outfitters", "Cedar Lane Books", "Summit Hardware",
+		"Lakeside Dairy", "Orchard Supply", "Granite Tools", "Harvest Bakery", "Coastal Marine"}
+	for i, name := range customers {
+		d.field(5+i, 3, 1)
+		d.text(5+i, 6, demoGreen, fmt.Sprintf("%06d   %-24s %9.2f   %s", 100123+i*7, name, 184.50+float64(i)*61.25,
+			[]string{"Open", "Shipped", "Open", "Held"}[i%4]))
+	}
+	// A vertical scroll bar beside the list: 120 records, the first shown is the 31st.
+	d.at(5, 77)
+	d.wdsf(0x53, 0x00, 0x00, 0, 0, 0, 120, 0, 0, 0, 30, 10)
+	d.text(22, 2, demoBlue, "F3=Exit   F5=Refresh   F6=Add   F12=Cancel")
+
+	// The window: 9 rows and 30 columns inside, a border, a centred title.
+	title := d.cp.EncodeString("Shipping")
+	window := []byte{0x00, 0x00, 0x00, 9, 30,
+		0x0d, 0x01, 0x00, 0x21, 0x3b, 0x4b, 0x60, 0x4b, 0x4f, 0x4f, 0x7a, 0x60, 0x7a}
+	window = append(window, byte(len(title)+6), 0x10, 0x00, 0x00, 0x00, 0x00)
+	window = append(window, title...)
+	d.at(7, 30)
+	d.wdsf(0x51, window...)
+	d.text(9, 33, demoBlue, "Ship order 100137 by:")
+	// Radio buttons: a single choice field, three rows.
+	d.at(11, 37)
+	radio := []byte{0x00, 0x00, 0x00, 0x11, 0x00, 0x00, 0x00, 0x00, 0x00, 12, 3, 1, 0, 0x00, 0x00, 0x00}
+	for _, text := range []string{"Ground", "Two day", "Overnight"} {
+		radio = append(radio, d.choice(text, 0)...)
+	}
+	d.wdsf(0x50, radio...)
+	// Push buttons: one row, two columns; each sends its key.
+	d.at(15, 35)
+	buttons := []byte{0x06, 0x00, 0x00, 0x41, 0x20, 0x00, 0x00, 0x00, 0x00, 12, 1, 2, 1, 0x00, 0x00, 0x00}
+	buttons = append(buttons, d.choice("Enter=OK", 0x31)...)
+	buttons = append(buttons, d.choice("F12=Cancel", 0x3c)...)
+	d.wdsf(0x50, buttons...)
+	return d.record(11, 38)
 }

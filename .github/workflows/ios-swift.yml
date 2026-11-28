@@ -8,7 +8,7 @@ name: iOS (Swift)
 #              devices, signs with the Apple Distribution certificate and the App Store
 #              profile, uploads to TestFlight.
 #
-# This repository is private, so macOS minutes are metered: one job per run, no extras.
+# One job per run: a branch push only checks and photographs, a tag only ships.
 
 on:
   workflow_dispatch:
@@ -114,6 +114,8 @@ jobs:
             shot 11-source 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=source
             shot 12-keyboard 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_KEYBOARD=1
             shot 13-find 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=source SIMCTL_CHILD_TN5250_UITEST_FIND=orders
+            shot 14-window 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=window
+            shot 15-split 16 SIMCTL_CHILD_TN5250_AUTOCONNECT=pub400.com:23,pub400.com:23 SIMCTL_CHILD_TN5250_UITEST_SPLIT=1
             finish
           fi
           if device iphone 'iPhone 1[5-9]( Pro)? \('; then
@@ -126,6 +128,7 @@ jobs:
             shot 12-keyboard 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_KEYBOARD=1
             shot 9-session-wide 16 SIMCTL_CHILD_TN5250_AUTOCONNECT=pub400.com:23 SIMCTL_CHILD_TN5250_UITEST_WIDE=1
             shot 11-source 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=source
+            shot 14-window 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=window
             finish
           fi
           ls -la shots

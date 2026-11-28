@@ -501,11 +501,12 @@ struct ConnectionEditor: View {
 
                 Section {
                     Toggle("Wide screen (27 x 132)", isOn: $profile.wide)
+                    Toggle("Enhanced interface", isOn: $profile.enhanced)
                     CodePagePicker(codePage: $profile.codePage)
                 } header: {
                     Text("Screen")
                 } footer: {
-                    Text("Wide screen: programs that can use 132 columns, like SEU and PDM, show more of each line. It applies from the next connection.")
+                    Text("Wide screen: programs that can use 132 columns, like SEU and PDM, show more of each line. Enhanced interface: windows, choices, push buttons and scroll bars of a program become controls to tap. Both apply from the next connection.")
                 }
 
                 Section {
@@ -634,6 +635,7 @@ struct SettingsView: View {
                 Section {
                     StyleFields(style: $store.defaults.style)
                     Toggle("Wide screen (27 x 132)", isOn: $store.defaults.wide)
+                    Toggle("Enhanced interface", isOn: $store.defaults.enhanced)
                     CodePagePicker(codePage: $store.defaults.codePage)
                 } header: {
                     Text("Defaults for new connections")
@@ -651,6 +653,15 @@ struct SettingsView: View {
                     Text("Saved passwords")
                 } footer: {
                     Text("Before the app types a saved password into a sign-on screen.")
+                }
+
+                Section {
+                    Toggle("Reconnect when the app comes back", isOn: $store.reconnectOnReturn)
+                    Toggle("Keep the screen on in a session", isOn: $store.keepAwake)
+                } header: {
+                    Text("Sessions")
+                } footer: {
+                    Text("iOS pauses an app shortly after you leave it or the device locks, and the host may end a session that does not answer. The app keeps its connections alive for a short look at another app; a session that was lost anyway is connected again when you return. With bypass sign-on it signs on again; the job you were in has ended or waits as a disconnected job, as the system is set up. Keep the screen on: the device does not lock itself while a session is in front.")
                 }
 
                 Section {

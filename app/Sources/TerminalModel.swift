@@ -11,6 +11,8 @@ struct ScreenState {
     var cursorCol = 0
     /// The labels that act on a tap, 6 bytes each (see core/mobile Hotspots).
     var hotspots = Data()
+    /// Windows, choices and scroll bars of the enhanced interface.
+    var gui = GuiState()
 
     static let cellBytes = 8
     static let hotspotBytes = 6
@@ -66,6 +68,9 @@ final class TerminalModel: NSObject, ObservableObject, Identifiable, MobileListe
     @Published var customTitle = ""
     /// The connection has a password in the keychain (drives the "Sign on" key).
     @Published var hasSavedPassword = false
+    /// The connection ended while the app was in the background (or right after it came
+    /// back): the session may be connected again without asking.
+    var droppedAway = false
 
     init(profile: ConnectionProfile, letter: String = "A") {
         self.profile = profile
@@ -95,6 +100,7 @@ final class TerminalModel: NSObject, ObservableObject, Identifiable, MobileListe
     func connect() {
         guard !connecting else { return }
         connecting = true
+        droppedAway = false
         lastError = ""
         status.closedReason = ""
         let p = profile
@@ -102,6 +108,7 @@ final class TerminalModel: NSObject, ObservableObject, Identifiable, MobileListe
         // The workstation name of this session: the template with its letter or digit.
         let device = DeviceName.expand(p.deviceName, user: p.user, ordinal: deviceOrdinal)
         sawScreen = false
+        term?.setEnhanced(p.enhanced)
         DispatchQueue.global(qos: .userInitiated).async {
             var failure = ""
             do {
@@ -146,6 +153,10 @@ final class TerminalModel: NSObject, ObservableObject, Identifiable, MobileListe
         signOnPending = false
     }
 
+    /// Sends a telnet no-operation: a connection that died while the app was away answers
+    /// with an error at once instead of at the next key.
+    func probe() { terminal?.probe() }
+
     func press(_ action: String) { terminal?.press(action) }
     func pressPF(_ n: Int) { terminal?.pressPF(n) }
     func type(_ text: String) { terminal?.typeText(text) }
@@ -155,6 +166,15 @@ final class TerminalModel: NSObject, ObservableObject, Identifiable, MobileListe
     func tapHotspot(row: Int, col: Int) -> Bool {
         guard profile.style.hotspots, let term = terminal else { return false }
         if !term.tapHotspot(row, col: col) { return false }
+        Haptics.tap()
+        return true
+    }
+
+    /// A tap on a control of the enhanced interface (a choice, a push button, a scroll
+    /// bar) acts on it (true); anywhere else it is an ordinary tap (false).
+    func tapControl(row: Int, col: Int) -> Bool {
+        guard !screen.gui.isEmpty, let term = terminal else { return false }
+        if !term.click(row, col: col) { return false }
         Haptics.tap()
         return true
     }
@@ -199,6 +219,9 @@ final class TerminalModel: NSObject, ObservableObject, Identifiable, MobileListe
                 self.connect()
                 return
             }
+            if AppPhase.away || Date().timeIntervalSince(AppPhase.returnedAt) < 6 {
+                self.droppedAway = true
+            }
             self.status.closedReason = (reason ?? "").isEmpty ? "Disconnected" : (reason ?? "")
             self.clearSignOn()
             self.refresh()
@@ -217,6 +240,7 @@ final class TerminalModel: NSObject, ObservableObject, Identifiable, MobileListe
         if profile.style.hotspots {
             next.hotspots = term.hotspots() ?? Data()
         }
+        next.gui = GuiState.parse(term.gui())
         screen = next
 
         var st = status
@@ -261,15 +285,91 @@ final class TerminalModel: NSObject, ObservableObject, Identifiable, MobileListe
     }
 }
 
+/// Whether the app is in the background, and when it last came back. A connection that ends
+/// in that time was not ended by the user.
+enum AppPhase {
+    static var away = false
+    static var returnedAt = Date.distantPast
+}
+
 /// The open sessions and which one is in front.
 final class SessionManager: ObservableObject {
     @Published var sessions: [TerminalModel] = []
     @Published var activeID: UUID?
+    /// The session shown beside the one in front (two sessions side by side on a wide
+    /// screen); nil = one session fills the screen.
+    @Published var splitID: UUID?
     /// The home screen is in front although sessions are open.
     @Published var showingHome = true
 
     var active: TerminalModel? {
         return sessions.first { $0.id == activeID } ?? sessions.first
+    }
+
+    /// The session beside the one in front, when two are shown.
+    var beside: TerminalModel? {
+        guard let id = splitID, let front = active, id != front.id else { return nil }
+        return sessions.first { $0.id == id }
+    }
+
+    /// Two sessions side by side on or off. On takes the session after the one in front.
+    func toggleSplit() {
+        if splitID != nil {
+            splitID = nil
+            return
+        }
+        guard let front = active, sessions.count > 1,
+              let index = sessions.firstIndex(where: { $0.id == front.id }) else { return }
+        activeID = front.id
+        splitID = sessions[(index + 1) % sessions.count].id
+    }
+
+    // MARK: background
+
+    private var backgroundTask = UIBackgroundTaskIdentifier.invalid
+    private var leftAt: Date?
+
+    private func endBackgroundTask() {
+        if backgroundTask != .invalid {
+            UIApplication.shared.endBackgroundTask(backgroundTask)
+            backgroundTask = .invalid
+        }
+    }
+
+    /// The app left the foreground. iOS gives it about half a minute before it is paused;
+    /// asking for that time keeps the connections alive over a short look at another app.
+    func appLeft() {
+        if AppPhase.away { return }
+        AppPhase.away = true
+        leftAt = Date()
+        guard backgroundTask == .invalid, sessions.contains(where: { $0.status.connected }) else { return }
+        backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "sessions") { [weak self] in
+            self?.endBackgroundTask()
+        }
+    }
+
+    /// The app is in front again. Connections that did not survive say so now; the session
+    /// in front is connected again by itself when the setting allows it.
+    func appReturned(store: AppStore) {
+        if !AppPhase.away { return }
+        AppPhase.away = false
+        AppPhase.returnedAt = Date()
+        endBackgroundTask()
+        let gone = Date().timeIntervalSince(leftAt ?? Date())
+        leftAt = nil
+        if gone > 20 {
+            for model in sessions where model.status.connected { model.probe() }
+        }
+        // A dead connection reports itself within moments of the return, or after the
+        // probe came back: look twice.
+        for delay in [1.5, 5.0] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                guard store.reconnectOnReturn, !AppPhase.away, let model = self.active else { return }
+                if model.droppedAway && !model.status.connected && !model.connecting && !model.waitingForOwner {
+                    self.start(model, store: store)
+                }
+            }
+        }
     }
 
     /// The host-server tool that is open (Run SQL Scripts, Files), full screen.
@@ -367,15 +467,30 @@ final class SessionManager: ObservableObject {
         }
     }
 
+    /// Brings a session to the front. With two sessions side by side, the one beside the
+    /// front only changes places with it; any other session takes the place of the front.
     func select(_ model: TerminalModel) {
+        if splitID == model.id {
+            splitID = active?.id
+        }
         activeID = model.id
         showingHome = false
     }
 
     func close(_ model: TerminalModel) {
         model.disconnect()
+        let wasFront = active?.id == model.id
         sessions.removeAll { $0.id == model.id }
-        if activeID == model.id { activeID = sessions.last?.id }
+        if splitID == model.id {
+            splitID = nil
+        } else if wasFront, let other = splitID {
+            // The session beside it takes the whole screen.
+            activeID = other
+            splitID = nil
+        } else if wasFront {
+            activeID = sessions.last?.id
+        }
+        if sessions.count < 2 { splitID = nil }
         if sessions.isEmpty { showingHome = true }
     }
 

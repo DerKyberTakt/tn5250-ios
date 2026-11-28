@@ -1,6 +1,8 @@
 package tn5250
 
 import (
+	"bytes"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -294,5 +296,117 @@ func TestNextWriteTakesMessageOffTheErrorLine(t *testing.T) {
 	}
 	if r.state.errorMessage != "" {
 		t.Errorf("message %q", r.state.errorMessage)
+	}
+}
+
+// Save Screen keeps the windows: Restore Screen rebuilds them with what they covered, so Remove
+// GUI Window still uncovers the base screen.
+func TestSaveRestoreKeepsWindows(t *testing.T) {
+	r, before := withWindow(t)
+	shown := r.buffer()
+	saved := r.do("0402")[0].data
+	// Another full screen meanwhile (a called program), then the host replays the image.
+	r.do("0440" + "04110000" + "110101" + e("Something else") + "04520000")
+	if len(r.screen.windows) != 0 {
+		t.Fatalf("windows after the other screen = %d", len(r.screen.windows))
+	}
+	r.proc.process(saved)
+	if len(r.screen.windows) != 1 || r.screen.windows[0].restrictCursor {
+		t.Fatalf("windows after the restore = %+v", r.screen.windows)
+	}
+	if !bytes.Equal(r.screen.buffer, shown) {
+		t.Error("restored buffer differs from the screen that was saved")
+	}
+	if got, want := fieldStarts(r.screen), []int{r.screen.addr(7, 7), r.screen.addr(7, 46)}; !sameInts(got, want) {
+		t.Errorf("fields = %v, want %v", got, want)
+	}
+	// Remove GUI Window still uncovers the base screen.
+	r.do(windowRemove)
+	if !bytes.Equal(r.screen.buffer, before) {
+		t.Error("buffer after Remove GUI Window differs from the base screen")
+	}
+	if got, want := fieldStarts(r.screen), []int{r.screen.addr(7, 7)}; !sameInts(got, want) {
+		t.Errorf("fields after remove = %v, want %v", got, want)
+	}
+}
+
+func TestSaveRestoreKeepsNestedWindowsInOrder(t *testing.T) {
+	r, before := withWindow(t)
+	r.do("04110000" + "110a28" + windowCreate + "110b2b" + e("Second") + "04520000")
+	shown := r.buffer()
+	saved := r.do("0402")[0].data
+	r.do("0440")
+	r.proc.process(saved)
+	var origins [][2]int
+	for _, w := range r.screen.windows {
+		origins = append(origins, [2]int{w.row, w.col})
+	}
+	if want := [][2]int{{6, 29}, {9, 39}}; !reflect.DeepEqual(origins, want) {
+		t.Errorf("windows = %v, want %v", origins, want)
+	}
+	if !bytes.Equal(r.screen.buffer, shown) {
+		t.Error("restored buffer differs from the screen that was saved")
+	}
+	r.do(removeAllGUI)
+	if !bytes.Equal(r.screen.buffer, before) {
+		t.Error("buffer after Remove All differs from the base screen")
+	}
+}
+
+// The save is a read of the screen: closing the windows to build the image must leave the live
+// screen, its fields and its windows as they were.
+func TestSaveScreenLeavesTheLiveScreenAlone(t *testing.T) {
+	r, _ := withWindow(t)
+	shown := r.buffer()
+	fields := fieldStarts(r.screen)
+	r.do("0402")
+	if !bytes.Equal(r.screen.buffer, shown) || len(r.screen.windows) != 1 || !sameInts(fieldStarts(r.screen), fields) {
+		t.Error("Save Screen changed the live screen")
+	}
+}
+
+func TestSavePartialScreenRestoresWithRestorePartialScreen(t *testing.T) {
+	r := newGUIRig(t, "IBM-3477-FC")
+	r.do(windowBase)
+	before := r.buffer()
+	saved := r.do("0403" + "00" + "07" + "1e" + "05" + "14")[0].data
+	if got := b2h(saved[:2]); got != "0413" {
+		t.Fatalf("image starts %s, want 0413", got)
+	}
+	r.do(windowShown)
+	r.proc.process(saved)
+	if !bytes.Equal(r.screen.buffer, before) {
+		t.Error("restored buffer differs from the base screen")
+	}
+	if len(r.screen.windows) != 0 {
+		t.Error("the window survived Restore Partial Screen")
+	}
+	if got, want := fieldStarts(r.screen), []int{r.screen.addr(7, 7)}; !sameInts(got, want) {
+		t.Errorf("fields = %v, want %v", got, want)
+	}
+}
+
+// Windows in a saved image keep the non-display field text out of the trace copy.
+func TestSaveScreenWithWindowMasksNonDisplayText(t *testing.T) {
+	r := newGUIRig(t)
+	// A password field in the window: attribute X'27' (non-display).
+	r.do(windowBase + "04110000" + "11071e" + windowCreate + "110821" + "1d4000270004" + e("pw12") + "04520000")
+	resp := r.do("0402")
+	if len(resp) != 1 || len(resp[0].secret) == 0 {
+		t.Fatalf("no secret ranges: %+v", resp)
+	}
+	for _, rg := range resp[0].secret {
+		if got := b2h(resp[0].data[rg[0]:rg[1]]); strings.Contains(got, e("pw12")) && got != e("pw12") {
+			t.Errorf("range %v is wider than the secret text: %s", rg, got)
+		}
+	}
+	covered := false
+	for _, rg := range resp[0].secret {
+		if strings.Contains(b2h(resp[0].data[rg[0]:rg[1]]), e("pw12")) {
+			covered = true
+		}
+	}
+	if !covered {
+		t.Error("the non-display text is not in a secret range")
 	}
 }

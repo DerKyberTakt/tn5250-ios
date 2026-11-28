@@ -38,3 +38,31 @@ Codes to try by hand:
 | `73513537` | EAN-8, check digit OK |
 | `036000291453` | UPC-A, WRONG (2) |
 | `ABC-123` | Text, not checked |
+
+## GUISEL and GUIMENU: the enhanced interface
+
+Two programs whose screens use the enhanced 5250 interface. A terminal that asks for it
+(in the app: Enhanced interface in the connection) gets windows, selection fields and
+scroll bars as such; any other terminal gets the same screens drawn with characters.
+
+| Member | Source file | Type | Shows |
+|---|---|---|---|
+| `QDDSSRC/GUISELFM.dspf` | QDDSSRC | DSPF | radio buttons, check boxes, push buttons, a selection list with a scroll bar, a window |
+| `QRPGLESRC/GUISEL.rpgle` | QRPGLESRC | RPGLE | its program |
+| `QDDSSRC/GUIMENUFM.dspf` | QDDSSRC | DSPF | a menu bar with three pull-downs |
+| `QRPGLESRC/GUIMENU.rpgle` | QRPGLESRC | RPGLE | its program |
+
+```
+CRTDSPF FILE(MYLIB/GUISELFM) SRCFILE(MYLIB/QDDSSRC) SRCMBR(GUISELFM) RSTDSP(*YES)
+CRTBNDRPG PGM(MYLIB/GUISEL) SRCFILE(MYLIB/QRPGLESRC) SRCMBR(GUISEL)
+CRTDSPF FILE(MYLIB/GUIMENUFM) SRCFILE(MYLIB/QDDSSRC) SRCMBR(GUIMENUFM) RSTDSP(*YES)
+CRTBNDRPG PGM(MYLIB/GUIMENU) SRCFILE(MYLIB/QRPGLESRC) SRCMBR(GUIMENU)
+CALL GUISEL
+CALL GUIMENU
+```
+
+GUISEL: pick a size, tick options, pick a list item, Enter: the lower rows show what came
+back. F6 (the key or its push button) asks in a window; F12 clears; F3 ends.
+
+GUIMENU: pick File, Edit or Help on the menu bar and a choice in its pull-down; the body
+shows the numbers that came back. File > Exit or F3 ends.

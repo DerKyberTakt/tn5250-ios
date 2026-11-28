@@ -184,6 +184,15 @@ func TestReadAllReportsCCSIDAndTruncates(t *testing.T) {
 	if err != nil || !truncated || len(data) != 300 || ccsid != 1208 {
 		t.Fatalf("truncated read: err=%v truncated=%v len=%d ccsid=%d", err, truncated, len(data), ccsid)
 	}
+	// The truncated read stopped in the first of two chained replies. The connection must
+	// be in step afterwards: the next requests get their own answers.
+	data, ccsid, truncated, err = c.ReadAll("/home/TESTUSER/ebcdic.txt", 1<<20)
+	if err != nil || truncated || ccsid != 37 || !bytes.Equal(data, f.Files["/home/TESTUSER/ebcdic.txt"]) {
+		t.Fatalf("read after a truncated read: err=%v truncated=%v ccsid=%d data=%x", err, truncated, ccsid, data)
+	}
+	if e, err := c.Stat("/home/TESTUSER/big.bin"); err != nil || e.Size != 1000 {
+		t.Fatalf("stat after a truncated read: %+v %v", e, err)
+	}
 	if _, _, _, err := c.ReadAll("/home/TESTUSER/missing", 10); err == nil {
 		t.Fatal("missing file: want an error")
 	}

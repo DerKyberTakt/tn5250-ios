@@ -156,11 +156,6 @@ func (f *Files) ReadText(path string, maxBytes int) (string, error) {
 	if err != nil {
 		return "", f.done(cl, err)
 	}
-	if truncated {
-		// The read stopped with replies still on the wire: the connection is out of step,
-		// so it is dropped and the next call signs on again.
-		f.drop(cl)
-	}
 	ccsid := guessCCSID(data, int(reported))
 	if isBinary(data, ccsid) {
 		return marshal(textJSON{Truncated: truncated, Binary: true}), nil

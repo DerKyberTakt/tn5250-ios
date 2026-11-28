@@ -175,6 +175,9 @@ struct ConnectionProfile: Codable, Identifiable, Equatable {
     var savePassword = false
     var autoSignOn = false // kept for stores of 0.2 and 0.3; a saved password always signs on now
     var wide = true
+    /// The enhanced 5250 interface: the host sends windows, choices, push buttons and
+    /// scroll bars as such, and the app draws them as controls to tap.
+    var enhanced = false
     var codePage = 37
     var deviceName = ""
     var style = StyleSettings()
@@ -184,7 +187,7 @@ struct ConnectionProfile: Codable, Identifiable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, host, port, tls, trustAnyCertificate, user, savePassword, autoSignOn
-        case wide, codePage, deviceName, style, lastUsed
+        case wide, enhanced, codePage, deviceName, style, lastUsed
     }
 
     init(from decoder: Decoder) throws {
@@ -199,6 +202,7 @@ struct ConnectionProfile: Codable, Identifiable, Equatable {
         savePassword = try c.decodeIfPresent(Bool.self, forKey: .savePassword) ?? false
         autoSignOn = try c.decodeIfPresent(Bool.self, forKey: .autoSignOn) ?? false
         wide = try c.decodeIfPresent(Bool.self, forKey: .wide) ?? false
+        enhanced = try c.decodeIfPresent(Bool.self, forKey: .enhanced) ?? false
         codePage = try c.decodeIfPresent(Int.self, forKey: .codePage) ?? 37
         deviceName = try c.decodeIfPresent(String.self, forKey: .deviceName) ?? ""
         style = try c.decodeIfPresent(StyleSettings.self, forKey: .style) ?? StyleSettings()
@@ -223,16 +227,18 @@ struct ConnectionProfile: Codable, Identifiable, Equatable {
 struct ProfileDefaults: Codable, Equatable {
     var style = StyleSettings()
     var wide = true
+    var enhanced = false
     var codePage = 37
 
     init() {}
 
-    enum CodingKeys: String, CodingKey { case style, wide, codePage }
+    enum CodingKeys: String, CodingKey { case style, wide, enhanced, codePage }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         style = try c.decodeIfPresent(StyleSettings.self, forKey: .style) ?? StyleSettings()
         wide = try c.decodeIfPresent(Bool.self, forKey: .wide) ?? false
+        enhanced = try c.decodeIfPresent(Bool.self, forKey: .enhanced) ?? false
         codePage = try c.decodeIfPresent(Int.self, forKey: .codePage) ?? 37
     }
 
@@ -240,6 +246,7 @@ struct ProfileDefaults: Codable, Equatable {
     func apply(to profile: inout ConnectionProfile) {
         profile.style = style
         profile.wide = wide
+        profile.enhanced = enhanced
         profile.codePage = codePage
     }
 }
@@ -286,6 +293,11 @@ final class AppStore: ObservableObject {
     @Published var confirmBeforePassword = true { didSet { save() } }
     /// The app's own compact keyboard instead of the keyboard of iOS.
     @Published var ownKeyboard = false { didSet { save() } }
+    /// A session whose connection ended while the app was in the background is connected
+    /// again when the app comes back.
+    @Published var reconnectOnReturn = true { didSet { save() } }
+    /// The device does not lock itself while a session is in front.
+    @Published var keepAwake = false { didSet { save() } }
     /// Vibrations: keys, hotspots, scans, errors, the host's alarm, a new connection.
     @Published var haptics = true {
         didSet {
@@ -301,6 +313,8 @@ final class AppStore: ObservableObject {
         var confirmBeforePassword: Bool?
         var ownKeyboard: Bool?
         var haptics: Bool?
+        var reconnectOnReturn: Bool?
+        var keepAwake: Bool?
     }
 
     private static let key = "store.v1"
@@ -319,6 +333,8 @@ final class AppStore: ObservableObject {
         confirmBeforePassword = saved.confirmBeforePassword ?? true
         ownKeyboard = saved.ownKeyboard ?? false
         haptics = saved.haptics ?? true
+        reconnectOnReturn = saved.reconnectOnReturn ?? true
+        keepAwake = saved.keepAwake ?? false
         Haptics.enabled = haptics
         loading = false
     }
@@ -327,7 +343,7 @@ final class AppStore: ObservableObject {
         if ephemeral || loading { return }
         let saved = Saved(connections: connections, defaults: defaults, onboarded: onboarded,
                           confirmBeforePassword: confirmBeforePassword, ownKeyboard: ownKeyboard,
-                          haptics: haptics)
+                          haptics: haptics, reconnectOnReturn: reconnectOnReturn, keepAwake: keepAwake)
         if let data = try? JSONEncoder().encode(saved) {
             UserDefaults.standard.set(data, forKey: AppStore.key)
         }

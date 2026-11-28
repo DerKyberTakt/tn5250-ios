@@ -2,6 +2,7 @@ package tn5250
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -90,6 +91,10 @@ type processor struct {
 	cp           *ebcdic.CodePage
 	alarm        func()
 	trace        func(string)
+	// enhanced: the Query is answered as an enhanced-interface display and the structured
+	// fields of that interface (windows, scroll bars, selection fields, mouse buttons) are
+	// handled; otherwise they are skipped.
+	enhanced bool
 
 	// addr is the current write address for WTD orders.
 	addr int
@@ -231,6 +236,7 @@ func (p *processor) process(data []byte) []response {
 				p.homeCursor()
 			}
 			p.cursorSet = false
+			p.snapToSelection()
 		case CmdReadImmediate:
 			out = append(out, p.readReply(readInput, 0x00))
 		case CmdReadImmediateAlt:
@@ -260,8 +266,14 @@ func (p *processor) process(data []byte) []response {
 			p.addr = 0
 			p.state.savedCursor = -1
 			p.state.savedErrorRow = nil
+			p.state.mouseButtons = nil
+			p.state.pendingMouse = nil
+			p.state.queuedMouse = nil
 		case CmdRestorePartialScreen:
-			// The image that follows is a full write of what the host saved.
+			// The image that follows is a full write of what the host saved; whatever windows
+			// and scroll bars were open on top are gone with it.
+			s.windows = nil
+			s.scrollBars = nil
 		case CmdRoll:
 			b := r.u8()
 			top := int(r.u8())
@@ -347,10 +359,75 @@ func (p *processor) readResponse(kind readKind, aid byte) []byte {
 	s := p.screen
 	out := []byte{byte(s.rowOf(s.cursor) + 1), byte(s.colOf(s.cursor) + 1), aid}
 	var secret [][2]int
+	// Entry fields, scroll bars and selection fields come back in screen order. A scroll bar
+	// that belongs to a selection field reports with that field, not on its own.
+	type entry struct {
+		addr int
+		f    *field
+		bar  *guiScrollBar
+		sel  *guiSelection
+	}
+	var entries []entry
 	for _, f := range s.fields {
-		if f.bypass() {
+		if !f.bypass() {
+			entries = append(entries, entry{addr: f.start - 1, f: f})
+		}
+	}
+	for _, b := range s.scrollBars {
+		if b.owner < 0 {
+			entries = append(entries, entry{addr: b.addr, bar: b})
+		}
+	}
+	for _, x := range s.selections {
+		entries = append(entries, entry{addr: x.addr, sel: x})
+	}
+	sort.SliceStable(entries, func(i, j int) bool { return entries[i].addr < entries[j].addr })
+	// increment appends the 4-byte scroll increment set by pointer use. Reporting resets the
+	// bar's increment and MDT, as the host redefines it.
+	increment := func(bar *guiScrollBar) {
+		n := uint32(0)
+		if bar != nil {
+			n = uint32(bar.increment)
+		}
+		out = append(out, byte(n>>24), byte(n>>16), byte(n>>8), byte(n))
+		if bar != nil {
+			bar.increment = 0
+			bar.mdt = false
+		}
+	}
+	for _, e := range entries {
+		if e.sel != nil {
+			// A selection field: the choice number or one byte per choice, then the scroll
+			// increment of its list; on MDT reads only when the field's MDT is on, after an SBA
+			// of the cell past the field address.
+			sel := e.sel
+			var ownBar *guiScrollBar
+			if sel.scrollBarAddr >= 0 {
+				ownBar = s.scrollBarAt(sel.scrollBarAddr)
+			}
+			if kind != readInput && !sel.mdt && !(ownBar != nil && ownBar.mdt) {
+				continue
+			}
+			if kind != readInput {
+				out = append(out, oSBA, byte(s.rowOf(sel.addr+1)+1), byte(s.colOf(sel.addr+1)+1))
+			}
+			out = append(out, selectionBytes(sel)...)
+			if sel.scrollBarAddr >= 0 {
+				increment(ownBar)
+			}
 			continue
 		}
+		if e.bar != nil {
+			if kind != readInput && !e.bar.mdt {
+				continue
+			}
+			if kind != readInput {
+				out = append(out, oSBA, byte(s.rowOf(e.bar.addr)+1), byte(s.colOf(e.bar.addr)+1))
+			}
+			increment(e.bar)
+			continue
+		}
+		f := e.f
 		bytes := s.fieldBytes(f)
 		nondisplay := f.nondisplay()
 		if kind == readInput {
@@ -405,6 +482,9 @@ func (p *processor) clearUnit(rows, cols int) {
 	st.savedErrorRow = nil
 	st.pendingRead = readNone
 	st.caKeys = 0
+	st.mouseButtons = nil
+	st.pendingMouse = nil
+	st.queuedMouse = nil
 }
 
 func (p *processor) put(b byte) {
@@ -476,24 +556,49 @@ func (p *processor) writeOrders(r *reader) {
 		case oWEA:
 			r.bytes(2)
 		case oWDSF:
-			// Structured fields belong to the enhanced interface, which this terminal does not
-			// announce: parse the length and skip the body.
+			// Structured fields belong to the enhanced interface: handled when this terminal
+			// announces it, otherwise the length is parsed and the body skipped.
 			ll := r.u16()
-			r.bytes(max(0, ll-2))
+			body := r.bytes(max(0, ll-2))
+			if p.enhanced && len(body) > 0 && body[0] == wdsfClass {
+				p.structuredField(byteAt(body, 1), subBytes(body, 2, len(body)))
+			}
 		default:
 			p.put(b)
 		}
 	}
 }
 
-// homeCursor puts the cursor on the first input field.
+// homeCursor puts the cursor on the first input field (inside the window that restricts the
+// cursor, if one does).
 func (p *processor) homeCursor() {
 	s := p.screen
+	var first *field
 	for _, f := range s.fields {
-		if !f.bypass() {
-			s.cursor = f.start
-			return
+		if !f.bypass() && s.cursorAllowed(f.start) {
+			first = f
+			break
 		}
+	}
+	// A selection field before the first entry field is the home instead: the selection cursor
+	// goes to its first choice.
+	for _, sel := range s.selections {
+		idx := firstCursorChoice(sel, false)
+		if idx < 0 {
+			continue
+		}
+		c := sel.choices[idx]
+		start := s.addr(c.row, c.textCol)
+		if !s.cursorAllowed(start) || (first != nil && first.start < start) {
+			continue
+		}
+		sel.cursor = idx
+		s.cursor = start
+		refreshSelection(sel, s)
+		return
+	}
+	if first != nil {
+		s.cursor = first.start
 	}
 }
 
@@ -670,9 +775,44 @@ func (p *processor) saveScreen(restore byte) ([]byte, [][2]int) {
 		oSOH, 7, 0x00, 0x00, 0x00, byte(s.errorRow+1), byte(ca>>16), byte(ca>>8), byte(ca))
 	out = append(out, oSBA, 1, 1)
 	mask := make([]bool, len(out))
+	// The windows go back layer by layer: the screen under them, then every Create Window with
+	// the cells it showed, oldest first. Replayed, each Create Window covers what the earlier
+	// layers wrote, so Remove GUI Window uncovers the same screen as before. The layers come
+	// from closing the windows on the live screen, which is put back after.
+	keptBuffer := append([]byte(nil), s.buffer...)
+	keptFields := s.fields
+	keptWindows := s.windows
+	s.windows = append([]*guiWindow(nil), s.windows...)
+	var layers [][]byte
+	var layerMasks [][]bool
+	for len(s.windows) > 0 {
+		win := s.windows[len(s.windows)-1]
+		body := append([]byte{wdsfClass, wdsfCreateWindow}, win.wdsf...)
+		layer := []byte{oSBA, byte(win.row + 1), byte(win.col + 1), oWDSF, byte((len(body) + 2) >> 8), byte(len(body) + 2)}
+		layer = append(layer, body...)
+		layerMask := make([]bool, len(layer))
+		for r := 0; r < win.rows; r++ {
+			a := s.addr(win.row+r, win.col)
+			layer = append(layer, oSBA, byte(win.row+r+1), byte(win.col+1))
+			layerMask = append(layerMask, false, false, false)
+			cells, cellMask := p.dumpCells(a, a+win.cols)
+			layer = append(layer, cells...)
+			layerMask = append(layerMask, cellMask...)
+		}
+		layers = append([][]byte{layer}, layers...)
+		layerMasks = append([][]bool{layerMask}, layerMasks...)
+		p.removeWindow()
+	}
 	cells, cellMask := p.dumpCells(0, s.size())
 	out = append(out, cells...)
 	mask = append(mask, cellMask...)
+	copy(s.buffer, keptBuffer)
+	s.fields = keptFields
+	s.windows = keptWindows
+	for i, layer := range layers {
+		out = append(out, layer...)
+		mask = append(mask, layerMasks[i]...)
+	}
 	out = append(out, oIC, byte(s.rowOf(s.cursor)+1), byte(s.colOf(s.cursor)+1))
 	mask = append(mask, false, false, false)
 	return out, rangesOf(mask)
@@ -710,14 +850,26 @@ func (p *processor) dumpCells(from, to int) ([]byte, []bool) {
 	return out, mask
 }
 
-// queryReply is the Query reply for WSF class D9 type 70, as a plain (non-enhanced) display: 61
-// bytes, with the screen size in the model (3477 FC = 27x132, 3179 02 = 24x80). The enhanced
-// interface flags (byte 53 bit 6, byte 54 bit 0) stay off, so the host draws windows, menus and
-// scroll bars as text.
+// queryReply is the Query reply for WSF class D9 type 70. A plain display answers 61 bytes
+// with the screen size in the model (3477 FC = 27x132, 3179 02 = 24x80); the enhanced
+// interface flags (byte 53 bit 6, byte 54 bit 0) stay off, so the host draws windows, menus
+// and scroll bars as text. An enhanced one answers 67 bytes: byte 53 then says pointer device
+// available (bit 4), GUI-like characters available (bit 5) and enhanced user interface level 1
+// (bit 6); byte 54 bit 0 says level 2. Without bit 5 the host takes the display for a
+// character one: it still sends windows and selection fields, but a subfile with
+// SFLEND(*SCRBAR) gets More... / Bottom instead of a scroll bar.
 func (p *processor) queryReply() []byte {
 	wide := strings.HasPrefix(strings.ToUpper(p.terminalType), "IBM-3477")
-	out := make([]byte, 61)
-	copy(out, []byte{0x00, 0x00, 0x88, 0x00, 0x3a, 0xd9, 0x70, 0x80, 0x06, 0x00, 0x01, 0x01, 0x00})
+	size, lengthByte := 61, byte(0x3a)
+	if p.enhanced {
+		size, lengthByte = 67, 0x40
+	}
+	out := make([]byte, size)
+	copy(out, []byte{0x00, 0x00, 0x88, 0x00, lengthByte, 0xd9, 0x70, 0x80, 0x06, 0x00, 0x01, 0x01, 0x00})
+	if p.enhanced {
+		out[53] = 0x0e
+		out[54] = 0x80
+	}
 	out[29] = 0x01
 	machine, model := "3179", "02"
 	if wide {

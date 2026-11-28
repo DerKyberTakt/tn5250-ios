@@ -20,6 +20,7 @@ struct TN5250App: App {
 struct RootView: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var sessions: SessionManager
+    @Environment(\.scenePhase) private var scenePhase
     @State private var hooksApplied = false
 
     var body: some View {
@@ -33,6 +34,18 @@ struct RootView: View {
             }
         }
         .onAppear(perform: applyTestHooks)
+        .onChange(of: scenePhase) { phase in
+            // Inactive is only a pause (the app switcher, a system sheet): nothing to do.
+            if phase == .background {
+                sessions.appLeft()
+            } else if phase == .active {
+                sessions.appReturned(store: store)
+                keepAwake()
+            }
+        }
+        .onChange(of: sessions.showingHome) { _ in keepAwake() }
+        .onChange(of: sessions.sessions.count) { _ in keepAwake() }
+        .onChange(of: store.keepAwake) { _ in keepAwake() }
         .fullScreenCover(item: $sessions.tool) { target in
             ToolHost(target: target)
                 .preferredColorScheme(.dark)
@@ -48,11 +61,18 @@ struct RootView: View {
         }
     }
 
+    /// The device stays unlocked while a session is in front, when the setting asks for it.
+    private func keepAwake() {
+        UIApplication.shared.isIdleTimerDisabled = store.keepAwake && store.onboarded
+            && !sessions.showingHome && !sessions.sessions.isEmpty
+    }
+
     /// Test variables for simulator runs in CI (a run with any TN5250_ variable keeps
     /// nothing): TN5250_UITEST_SEED fills the home screen with sample connections;
     /// TN5250_UITEST_DEMO=menu|source opens a built-in screen (no host);
     /// TN5250_AUTOCONNECT=host[:port][,host[:port]] opens a session per entry
-    /// (as a 27x132 terminal with TN5250_UITEST_WIDE).
+    /// (as a 27x132 terminal with TN5250_UITEST_WIDE; TN5250_UITEST_SPLIT shows two of
+    /// them side by side); TN5250_UITEST_DEMO=window opens the built-in enhanced screen.
     private func applyTestHooks() {
         if hooksApplied { return }
         hooksApplied = true
@@ -84,6 +104,10 @@ struct RootView: View {
                 profile.wide = env["TN5250_UITEST_WIDE"] != nil
                 sessions.open(profile, store: store)
             }
+            if env["TN5250_UITEST_SPLIT"] != nil && sessions.sessions.count > 1 {
+                sessions.activeID = sessions.sessions.first?.id
+                sessions.toggleSplit()
+            }
         }
     }
 
@@ -114,14 +138,30 @@ struct RootView: View {
 
 // MARK: sessions
 
-/// The open sessions: a tab strip on top, the session in front below it.
+/// The open sessions: a tab strip on top, the session in front below it. On a wide screen
+/// two sessions can stand side by side; the one in front has the keyboard.
 struct SessionContainer: View {
     @EnvironmentObject var sessions: SessionManager
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    /// The two sessions to show, in tab order, when side by side is on and there is room.
+    private var pair: [TerminalModel] {
+        guard sizeClass == .regular, let front = sessions.active, let other = sessions.beside else { return [] }
+        return sessions.sessions.filter { $0.id == front.id || $0.id == other.id }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
             SessionTabs()
-            if let model = sessions.active {
+            if pair.count == 2 {
+                HStack(spacing: 2) {
+                    ForEach(pair) { model in
+                        SessionPane(model: model, front: model.id == sessions.active?.id)
+                            .id(model.id)
+                    }
+                }
+                .background(Color(white: 0.25))
+            } else if let model = sessions.active {
                 SessionView(model: model)
                     .id(model.id)
             }
@@ -130,9 +170,26 @@ struct SessionContainer: View {
     }
 }
 
+/// One of two sessions side by side: a line on top says which one has the keyboard.
+struct SessionPane: View {
+    @ObservedObject var model: TerminalModel
+    let front: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Rectangle()
+                .fill(front ? AppColors.accent : Color(white: 0.25))
+                .frame(height: 2)
+            SessionView(model: model, front: front)
+        }
+        .background(Color.black)
+    }
+}
+
 struct SessionTabs: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var sessions: SessionManager
+    @Environment(\.horizontalSizeClass) private var sizeClass
 
     var body: some View {
         HStack(spacing: 6) {
@@ -170,10 +227,26 @@ struct SessionTabs: View {
                 }
                 .accessibilityLabel("Tools")
             }
+            if sizeClass == .regular && sessions.sessions.count > 1 {
+                // Two sessions side by side: a tap on a session, or on its tab, brings
+                // the keyboard to it.
+                Button {
+                    sessions.toggleSplit()
+                } label: {
+                    Image(systemName: "rectangle.split.2x1")
+                        .font(.system(size: 16))
+                        .frame(width: 40, height: 34)
+                        .background(sessions.splitID != nil ? AppColors.accent : Color(white: 0.16))
+                        .foregroundColor(sessions.splitID != nil ? .black : .white)
+                        .cornerRadius(8)
+                }
+                .accessibilityLabel(sessions.splitID != nil ? "One session" : "Two sessions side by side")
+            }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     ForEach(sessions.sessions) { model in
-                        SessionTab(model: model, selected: model.id == sessions.active?.id)
+                        SessionTab(model: model, selected: model.id == sessions.active?.id,
+                                   beside: model.id == sessions.beside?.id)
                     }
                 }
             }
@@ -189,6 +262,8 @@ struct SessionTab: View {
     @EnvironmentObject var sessions: SessionManager
     @ObservedObject var model: TerminalModel
     let selected: Bool
+    /// Shown beside the session in front (two sessions side by side).
+    var beside = false
     @State private var confirmClose = false
     @State private var showMenu = false
     @State private var renaming = false
@@ -235,7 +310,7 @@ struct SessionTab: View {
         .padding(.leading, 10)
         .padding(.trailing, 4)
         .padding(.vertical, 5)
-        .background(selected ? Color(white: 0.28) : Color(white: 0.14))
+        .background(selected ? Color(white: 0.28) : Color(white: beside ? 0.2 : 0.14))
         .foregroundColor(.white)
         .cornerRadius(8)
         .contentShape(Rectangle())
@@ -289,6 +364,9 @@ struct SessionView: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var sessions: SessionManager
     @ObservedObject var model: TerminalModel
+    /// False for the session that stands beside the one in front: it shows its screen,
+    /// but the keyboard and the key bar belong to the other one until it is tapped.
+    var front = true
     @State private var showKeyboard = true
     @State private var showScanner = false
     @State private var finding = false
@@ -300,7 +378,7 @@ struct SessionView: View {
     /// The keyboard is wanted and the session can take keys. The find bar has the keyboard
     /// while it is open, the scanner while its sheet is up.
     private var keyboardUp: Bool {
-        return showKeyboard && model.status.connected && !showScanner && !finding
+        return front && showKeyboard && model.status.connected && !showScanner && !finding
     }
 
     private var keyBar: some View {
@@ -320,14 +398,16 @@ struct SessionView: View {
                 TerminalView(model: model, showKeyboard: keyboardUp, accessory: AnyView(keyBar),
                              ownKeyboard: store.ownKeyboard,
                              find: finding ? findText : "", findIndex: findIndex,
-                             onFindCount: { count in findCount = count })
+                             onFindCount: { count in findCount = count },
+                             front: front, onFront: { sessions.select(model) })
                 if !model.status.connected {
                     SessionOverlay(model: model)
                 }
             }
             .background(Color(uiColor: Palette.of(model.profile.style).background))
+            .opacity(front ? 1 : 0.78)
             StatusBar(model: model)
-            if !keyboardUp {
+            if !keyboardUp && front {
                 keyBar
             }
         }

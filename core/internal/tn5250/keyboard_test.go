@@ -802,3 +802,173 @@ func TestSnapshotDupAndFieldMarkGlyphs(t *testing.T) {
 		t.Errorf("X'1D' cell = %q, want the hollow box", got)
 	}
 }
+
+// ---- selection fields (enhanced interface) ---------------------------------------
+
+func TestKeyboardSelectionEdgeChoicesSendRollAIDs(t *testing.T) {
+	r := newGUIRig(t)
+	// Two choices in one column, each marked top/last/left/right (choice flag byte 2 bits).
+	r.do("04110028" + sba(5, 5) + dsf(major{typ: 0x11, textSize: 8, rows: 1, cols: 1},
+		choice("Only", choiceOpt{f2: 0x40 | 0x20 | 0x10 | 0x08, mnemonic: -1, aid: -1})) + "04520000")
+	for _, c := range []struct {
+		key Action
+		aid int
+	}{{ActionUp, AIDRollDown}, {ActionDown, AIDRollUp}, {ActionLeft, AIDRollLeft}, {ActionRight, AIDRollRight}} {
+		r.do("04520000")
+		r.sent = nil
+		r.kb.press(c.key)
+		if len(r.sent) != 1 || r.sent[0][4:6] != hx(c.aid) {
+			t.Errorf("%s: sent %v, want AID %02x", c.key, r.sent, c.aid)
+		}
+	}
+}
+
+func TestKeyboardSelectionKeepCursorHoldsTheCursorInTheField(t *testing.T) {
+	r := newGUIRig(t)
+	// flag2 bit X'04': the cursor keys may not leave the field.
+	r.do("04110028" + sba(5, 5) + dsf(major{flag2: 0x04, typ: 0x11, textSize: 8, rows: 2, cols: 1}, choice("a"), choice("b")) + "04520000")
+	s := r.screen
+	start := s.cursor
+	r.kb.press(ActionUp)
+	r.kb.press(ActionLeft)
+	if s.cursor != start || r.screen.selections[0].cursor != 0 {
+		t.Errorf("cursor left the field: %d", s.cursor)
+	}
+	r.kb.press(ActionDown)
+	r.kb.press(ActionDown)
+	if r.screen.selections[0].cursor != 1 {
+		t.Errorf("selection cursor = %d", r.screen.selections[0].cursor)
+	}
+}
+
+func TestKeyboardSelectionWithoutKeepCursorLetsArrowsOut(t *testing.T) {
+	r := newGUIRig(t)
+	r.do("04110028" + sba(5, 5) + dsf(major{typ: 0x11, textSize: 8, rows: 1, cols: 1}, choice("a")) + "04520000")
+	r.kb.press(ActionDown)
+	s := r.screen
+	if r.screen.selections[0].cursor != -1 || s.rowOf(s.cursor) != 5 {
+		t.Errorf("selection cursor %d, cursor row %d", r.screen.selections[0].cursor, s.rowOf(s.cursor))
+	}
+}
+
+func TestKeyboardNumericSelectionTypesTheDigit(t *testing.T) {
+	r := newGUIRig(t)
+	// Numeric selection (gui 0x80), auto-enter on select (flag1 B'01').
+	r.do("04110028" + sba(5, 5) + dsf(major{flag1: 0x04, typ: 0x11, gui: 0x80, textSize: 10, rows: 3, cols: 1},
+		choice("Alpha", choiceOpt{digits: "1", mnemonic: -1, aid: -1}),
+		choice("Beta", choiceOpt{digits: "2", mnemonic: -1, aid: -1}),
+		choice("Gamma", choiceOpt{digits: "3", mnemonic: -1, aid: -1})) + "04520000")
+	if got := r.row(4)[5:20]; got != "1. Alpha       " {
+		t.Errorf("row 4 = %q", got)
+	}
+	r.kb.typeText("2")
+	if len(r.sent) != 1 || !strings.Contains(r.sent[0], "f1"+sba(5, 6)+"0021") {
+		t.Errorf("sent = %v", r.sent)
+	}
+	r.do("04520000")
+	r.kb.typeText("9")
+	if r.state.inputInhibited != inhibitError || !strings.HasPrefix(r.state.errorMessage, "0004") {
+		t.Errorf("an unknown digit: %s %q", r.state.inputInhibited, r.state.errorMessage)
+	}
+}
+
+func TestKeyboardSelectionUnavailableChoiceAndUnknownCharacter(t *testing.T) {
+	r := newGUIRig(t)
+	r.do("04110028" + sba(5, 5) + dsf(major{typ: 0x11, textSize: 8, rows: 2, cols: 1},
+		choice("Open", mnemonic(0)), choice("Grey", choiceOpt{f1: 0x80, mnemonic: -1, aid: -1})) + "04520000")
+	r.kb.press(ActionDown)
+	r.kb.typeText(" ")
+	if r.state.inputInhibited != inhibitError || !strings.HasPrefix(r.state.errorMessage, "0004") {
+		t.Errorf("Space on an unavailable choice: %s %q", r.state.inputInhibited, r.state.errorMessage)
+	}
+	r.kb.press(ActionReset)
+	r.kb.typeText("z")
+	if r.state.inputInhibited != inhibitError {
+		t.Error("a character that is no mnemonic was accepted")
+	}
+	r.kb.press(ActionReset)
+	// Upper or lower case mnemonic, and the key that selects also moves the selection cursor.
+	r.kb.typeText("O")
+	if sel := r.screen.selections[0]; sel.cursor != 0 || sel.choices[0].state != choiceSelected {
+		t.Errorf("mnemonic O: cursor %d state %s", sel.cursor, sel.choices[0].state)
+	}
+}
+
+func TestKeyboardSelectionDeleteDeselectsAndSlashSelects(t *testing.T) {
+	r := newGUIRig(t)
+	r.do("04110028" + sba(5, 5) + dsf(major{typ: 0x12, textSize: 8, rows: 2, cols: 1}, choice("a"), choice("b")) + "04520000")
+	sel := r.screen.selections[0]
+	r.kb.typeText("/")
+	if sel.choices[0].state != choiceSelected {
+		t.Fatal("/ did not select")
+	}
+	r.kb.typeText("/")
+	if sel.choices[0].state != choiceSelected {
+		t.Error("/ on a selected choice must keep it selected")
+	}
+	r.kb.press(ActionDelete)
+	if sel.choices[0].state != choiceAvailable {
+		t.Error("Delete did not deselect")
+	}
+	// Editing keys do nothing inside a selection field.
+	r.kb.press(ActionEraseEOF)
+	r.kb.press(ActionBackspace)
+	if r.state.inputInhibited != inhibitNone {
+		t.Errorf("an edit key locked the keyboard: %s", r.state.inputInhibited)
+	}
+}
+
+func TestKeyboardTabAndBacktabVisitSelectionFieldsInScreenOrder(t *testing.T) {
+	r := newGUIRig(t)
+	// Entry field row 2, radio field row 5, entry field row 9.
+	r.do("04110028" + sba(2, 2) + "1d4000200003" + sba(5, 5) +
+		dsf(major{typ: 0x11, textSize: 8, rows: 2, cols: 1}, choice("a"), choice("b")) +
+		sba(9, 2) + "1d4000200003" + "04520000")
+	s := r.screen
+	sel := s.selections[0]
+	if s.cursor != s.addr(1, 2) {
+		t.Fatalf("home = %d", s.cursor)
+	}
+	r.kb.press(ActionTab)
+	if sel.cursor != 0 || s.cursor != s.addr(4, 5) {
+		t.Fatalf("Tab 1: selection cursor %d cursor %d", sel.cursor, s.cursor)
+	}
+	r.kb.press(ActionTab)
+	if sel.cursor != -1 || s.cursor != s.addr(8, 2) {
+		t.Fatalf("Tab 2: selection cursor %d cursor %d", sel.cursor, s.cursor)
+	}
+	r.kb.press(ActionBacktab)
+	if sel.cursor != 0 || s.cursor != s.addr(4, 5) {
+		t.Fatalf("Backtab: selection cursor %d cursor %d", sel.cursor, s.cursor)
+	}
+	r.kb.press(ActionBacktab)
+	if sel.cursor != -1 || s.cursor != s.addr(1, 2) {
+		t.Fatalf("Backtab 2: selection cursor %d cursor %d", sel.cursor, s.cursor)
+	}
+}
+
+func TestKeyboardSelectionBeforeTheFirstEntryFieldIsHome(t *testing.T) {
+	r := newGUIRig(t)
+	r.do("04110028" + sba(1, 1) + dsf(major{typ: 0x01, gui: 0xf0, textSize: 10, rows: 1, cols: 2, padding: 1}, choice("File"), choice("Edit")) +
+		sba(5, 2) + "1d4000200003" + "04520000")
+	sel := r.screen.selections[0]
+	if sel.cursor != 0 || r.screen.cursor != r.screen.addr(0, 1) {
+		t.Errorf("selection cursor %d cursor %d", sel.cursor, r.screen.cursor)
+	}
+	r.kb.press(ActionRight)
+	if sel.cursor != 1 {
+		t.Errorf("Right moved to %d", sel.cursor)
+	}
+	r.kb.press(ActionEnter)
+	if len(r.sent) != 1 {
+		t.Fatalf("sent = %v", r.sent)
+	}
+}
+
+func TestKeyboardPlainDisplayIgnoresSelectionBytes(t *testing.T) {
+	h := kbHarness(t)
+	h.host("04110028" + sba(5, 5) + dsf(major{typ: 0x11, textSize: 8, rows: 1, cols: 1}, choice("a")) + "04520000")
+	if len(h.screen().selections) != 0 {
+		t.Error("a plain display kept a selection field")
+	}
+}

@@ -4,9 +4,13 @@
 // errors).
 //
 // It is a port of the TypeScript engine of tn5250-terminal and has no I/O: bytes from the
-// socket go in through Session.Feed, bytes for the socket come out through Events.Send. The
-// engine answers the host's Query as a plain 5250 display (no enhanced interface), so the host
-// draws windows and menus as text.
+// socket go in through Session.Feed, bytes for the socket come out through Events.Send. By
+// default the engine answers the host's Query as a plain 5250 display, so the host draws windows
+// and menus as text. With Options.Enhanced it announces the enhanced user interface instead:
+// the host then sends windows, scroll bars, selection fields (menu bars, choice fields, push
+// buttons, pull-downs) and a pointer table as structured fields, the engine keeps them (see the
+// Windows, ScrollBars and Selections of a Snapshot) and Session.Click, DoubleClick,
+// MouseEvent and Scroll are the pointer actions for them.
 //
 // A Session is safe for use from several goroutines. Callbacks in Events run after the
 // session's lock is released, in the order the engine produced them, so a callback may call

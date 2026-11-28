@@ -32,6 +32,10 @@ final class TerminalCanvas: UIView, UIKeyInput {
     var onTap: ((Int, Int) -> Void)?
     /// Clipboard text to type at the cursor (the Paste item of the menu).
     var onPaste: ((String) -> Void)?
+    /// False while another session beside this one has the keyboard: the first tap then
+    /// only brings this session to the front.
+    var front = true
+    var onFront: (() -> Void)?
     /// The selected cells as buffer offsets, first to last. A long press selects a word,
     /// moving the finger extends it; the menu that follows copies it.
     private var selection: ClosedRange<Int>?
@@ -241,12 +245,18 @@ final class TerminalCanvas: UIView, UIKeyInput {
             }
         }
 
+        // The enhanced interface: window frames, buttons and scroll bars, under the text.
+        GuiPainter.draw(state.gui, in: ctx,
+                        layout: GuiPainter.Layout(originX: g.originX, originY: g.originY, cellW: g.cellW, cellH: g.cellH, font: g.font),
+                        palette: palette)
+
         if count > 0 {
             state.cells.withUnsafeBytes { (raw: UnsafeRawBufferPointer) in
                 for i in 0..<count {
                     let o = i * ScreenState.cellBytes
                     let flags = raw[o + 5]
                     if flags & 0x01 != 0 { continue } // the attribute byte: a plain blank
+                    if raw[o + 7] & 0x01 != 0 { continue } // a control is drawn in place of this cell
                     let reverse = flags & 0x08 != 0
                     let underline = flags & 0x10 != 0
                     let nondisplay = flags & 0x80 != 0
@@ -329,6 +339,10 @@ final class TerminalCanvas: UIView, UIKeyInput {
 
     override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
         super.touchesEnded(touches, with: event)
+        if !front {
+            onFront?()
+            return
+        }
         if !isFirstResponder { becomeFirstResponder() }
         if selection != nil {
             // A tap with a selection on screen only takes the selection away.
@@ -639,6 +653,9 @@ struct TerminalView: UIViewRepresentable {
     var find = ""
     var findIndex = 0
     var onFindCount: ((Int) -> Void)?
+    /// This session has the keyboard (always, unless two sessions stand side by side).
+    var front = true
+    var onFront: (() -> Void)?
 
     final class Coordinator {
         var host: UIHostingController<AnyView>?
@@ -666,6 +683,7 @@ struct TerminalView: UIViewRepresentable {
         view.onPF = { [weak model] n in model?.pressPF(n) }
         view.onTap = { [weak model] row, col in
             guard let model = model else { return }
+            if model.tapControl(row: row, col: col) { return }
             if !model.tapHotspot(row: row, col: col) {
                 model.setCursor(row: row, col: col)
             }
@@ -693,6 +711,8 @@ struct TerminalView: UIViewRepresentable {
         }
         view.style = model.profile.style
         view.state = model.screen
+        view.front = front
+        view.onFront = onFront
         view.onFindCount = onFindCount
         if view.findQuery != find { view.findQuery = find }
         if view.findCurrent != findIndex { view.findCurrent = findIndex }

@@ -1,0 +1,65 @@
+     A*****************************************************************
+     A* GUIMENUFM - enhanced 5250 test: a menu bar and pull-downs     *
+     A* Driver : GUIMENU (QRPGLESRC)                                  *
+     A*****************************************************************
+     A                                      DSPSIZ(24 80 *DS3)
+     A                                      CA03(03 'Exit')
+     A                                      CA12(12 'Cancel')
+     A                                      CF04(04 'Help')
+     A                                      CF05(05 'About')
+     A*---------------------------------------------------------------
+     A* Menu bar: the system shows the pull-down of the chosen item
+     A* (MNUBARDSP on the menu bar record) and returns the choice.
+     A*---------------------------------------------------------------
+     A          R MENUBAR
+     A                                      MNUBAR
+     A                                      MNUBARDSP(&PDCHC)
+     A                                      OVERLAY
+     A            MBCHC          2Y 0B  1  2MNUBARCHC(1 PULLFILE '>File')
+     A                                      MNUBARCHC(2 PULLEDIT '>Edit')
+     A                                      MNUBARCHC(3 PULLHELP '>Help')
+     A            PDCHC          2S 0H
+     A*---------------------------------------------------------------
+     A* Pull-downs: single choice (File), multiple choice (Edit),
+     A* push buttons (Help).
+     A*---------------------------------------------------------------
+     A          R PULLFILE
+     A                                      PULLDOWN
+     A            FILECHC        2Y 0B  1  1SNGCHCFLD
+     A                                      CHOICE(1 '>Open...')
+     A                                      CHOICE(2 '>Save')
+     A                                      CHOICE(3 'Save >as...')
+     A                                      CHOICE(4 'E>xit')
+     A          R PULLEDIT
+     A                                      PULLDOWN
+     A            EDITCHC        2Y 0B  1  1MLTCHCFLD
+     A                                      CHOICE(1 '>Bold')
+     A                                      CHOICE(2 '>Italic')
+     A                                      CHOICE(3 '>Underline')
+     A                                      CHCCTL(1 &ECTL1)
+     A                                      CHCCTL(2 &ECTL2)
+     A                                      CHCCTL(3 &ECTL3)
+     A            ECTL1          1Y 0H
+     A            ECTL2          1Y 0H
+     A            ECTL3          1Y 0H
+     A          R PULLHELP
+     A                                      PULLDOWN
+     A            HELPBTN        2Y 0B  1  1PSHBTNFLD
+     A                                      PSHBTNCHC(1 'F4=Help' CF04)
+     A                                      PSHBTNCHC(2 'F5=About' CF05)
+     A*---------------------------------------------------------------
+     A* Body shown under the menu bar: what came back last time.
+     A*---------------------------------------------------------------
+     A          R BODY
+     A                                      OVERLAY
+     A                                  4  2'GUIMENU - menu bar and pull-downs'
+     A                                      DSPATR(HI)
+     A                                  6  2'Menu bar choice . :'
+     A            SHOWMB         2Y 0O  6 23
+     A                                  7  2'Pull-down choice  :'
+     A            SHOWPD         2S 0O  7 23
+     A                                  8  2'Edit checks (B/I/U):'
+     A            SHOWED         3A  O  8 23
+     A                                 10  2'Pick File > Exit or F3 to end.'
+     A                                 23  2'F3=Exit   F12=Cancel'
+     A                                      COLOR(BLU)

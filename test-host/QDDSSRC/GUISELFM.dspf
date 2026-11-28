@@ -1,0 +1,81 @@
+     A*****************************************************************
+     A* GUISELFM - enhanced 5250 test: radio buttons, check boxes,    *
+     A*            push buttons, a selection list with a scroll bar   *
+     A*            and a window                                       *
+     A* Driver : GUISEL (QRPGLESRC)                                   *
+     A*****************************************************************
+     A                                      DSPSIZ(24 80 *DS3)
+     A                                      CA03(03 'Exit')
+     A                                      CA12(12 'Cancel')
+     A                                      CF06(06 'Accept')
+     A*---------------------------------------------------------------
+     A* Selection list: one choice per subfile record, SFLSNGCHC on
+     A* the control record, scroll bar at the right (SFLEND(*SCRBAR)).
+     A*---------------------------------------------------------------
+     A          R LISTSFL                   SFL
+     A            LSTCTL         1Y 0H      SFLCHCCTL
+     A            LSTTXT        20A  O 17  4
+     A          R LISTCTL                   SFLCTL(LISTSFL)
+     A                                      SFLSIZ(0030)
+     A                                      SFLPAG(0006)
+     A                                      OVERLAY
+     A  31                                  SFLDSP
+     A  31                                  SFLDSPCTL
+     A N31                                  SFLCLR
+     A  32                                  SFLEND(*SCRBAR)
+     A                                      SFLSNGCHC
+     A            LSTRRN         4S 0H      SFLRCDNBR
+     A                                  2  2'GUISEL - selection fields'
+     A                                      DSPATR(HI)
+     A                                 16  4'Pick one item (list):'
+     A                                      COLOR(BLU)
+     A*---------------------------------------------------------------
+     A* Same record (EXFMT LISTCTL reads it all): a radio button field,
+     A* a check box field, push buttons, one row each. All of it sits
+     A* ABOVE the list: a control record may not have fields below the
+     A* subfile rows (CPD7812), so the list is at the bottom, rows 17-22.
+     A*---------------------------------------------------------------
+     A                                  4  4'Size (radio):'
+     A                                      COLOR(BLU)
+     A            SIZECHC        2Y 0B  5  4SNGCHCFLD((*NUMROW 1))
+     A                                      CHOICE(1 '>Small')
+     A                                      CHOICE(2 '>Medium')
+     A                                      CHOICE(3 '>Large')
+     A                                  7  4'Options (check):'
+     A                                      COLOR(BLU)
+     A            OPTCHC         2Y 0B  8  4MLTCHCFLD((*NUMROW 1))
+     A                                      CHOICE(1 '>Gift wrap')
+     A                                      CHOICE(2 '>Rush')
+     A                                      CHOICE(3 '>Insure')
+     A                                      CHCCTL(1 &OCTL1)
+     A                                      CHCCTL(2 &OCTL2)
+     A                                      CHCCTL(3 &OCTL3)
+     A            OCTL1          1Y 0H
+     A            OCTL2          1Y 0H
+     A            OCTL3          1Y 0H
+     A            BTNCHC         2Y 0B 10  4PSHBTNFLD((*NUMROW 1))
+     A                                      PSHBTNCHC(1 'F6=Accept' CF06)
+     A                                      PSHBTNCHC(2 'F12=Cancel' CA12)
+     A                                 12  4'List choice . . :'
+     A            SHOWLST        4S 0O 12 23
+     A                                 13  4'Size . . . . . . :'
+     A            SHOWSIZ        2Y 0O 13 23
+     A                                 14  4'Options  . . . . :'
+     A            SHOWOPT        3A  O 14 23
+     A                                 14 30'Window . :'
+     A            SHOWCNF        9A  O 14 41
+     A                                 15  2'F3=Exit   F6=Accept   F12=Cancel'
+     A                                      COLOR(BLU)
+     A*---------------------------------------------------------------
+     A* A window with a title and two push buttons: F6 opens it.
+     A*---------------------------------------------------------------
+     A          R CONFIRM
+     A                                      WINDOW(8 20 7 36)
+     A                                      WDWTITLE((*TEXT 'Confirm') *CENTER)
+     A                                      WDWBORDER((*COLOR BLU))
+     A                                  2  2'Accept these choices?'
+     A            CNFBTN         2Y 0B  4  2PSHBTNFLD((*NUMROW 1))
+     A                                      PSHBTNCHC(1 '>OK')
+     A                                      PSHBTNCHC(2 '>Cancel' CA12)
+     A                                  6  2'F12=Cancel'
+     A                                      COLOR(BLU)
