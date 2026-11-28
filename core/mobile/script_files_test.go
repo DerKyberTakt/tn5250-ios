@@ -278,7 +278,7 @@ func TestFilesReadText(t *testing.T) {
 	}
 	r = textJSON{}
 	_ = json.Unmarshal([]byte(js), &r)
-	if !r.Binary || r.Text != "" {
+	if !r.Binary || !strings.HasPrefix(r.Text, "00000000  7F 45 4C 46 00 01 02 00  00 09") {
 		t.Fatalf("binary: %s", js)
 	}
 }

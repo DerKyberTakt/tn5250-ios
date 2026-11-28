@@ -152,7 +152,8 @@ func guessCCSID(b []byte, reported int) int {
 }
 
 // isBinary: a file is binary when it has NULs where text would not (UTF-16/32 have them
-// between the bytes of every character).
+// between the bytes of every character), or when more than a few of its bytes are control
+// codes that text does not use. The name of the file plays no part.
 func isBinary(b []byte, ccsid int) bool {
 	if isUTF16(ccsid) || ccsid == ccsidUTF16LE || ccsid == ccsidUTF32BE || ccsid == ccsidUTF32LE {
 		return false
@@ -160,7 +161,29 @@ func isBinary(b []byte, ccsid int) bool {
 	if len(b) > 8192 {
 		b = b[:8192]
 	}
-	return bytes.Contains(b, []byte{0})
+	if bytes.Contains(b, []byte{0}) {
+		return true
+	}
+	if len(b) == 0 {
+		return false
+	}
+	controls := 0
+	if isEBCDIC(ccsid) && !knownText(ccsid) {
+		for _, c := range b {
+			// Below the blank, EBCDIC text has tab, the line ends, form feed and shift out/in.
+			if c < 0x40 && c != 0x05 && c != 0x0C && c != 0x0D && c != 0x0E && c != 0x0F && c != 0x15 && c != 0x25 {
+				controls++
+			}
+		}
+		return controls*20 > len(b)
+	}
+	for _, c := range b {
+		// Tab, the line ends, form feed, end of file (X'1A') and escape are text.
+		if c < 0x20 && c != 0x09 && c != 0x0A && c != 0x0C && c != 0x0D && c != 0x1A && c != 0x1B {
+			controls++
+		}
+	}
+	return controls*50 > len(b)
 }
 
 // decodeText decodes b as the page. truncated says the bytes end mid-file, so a UTF-8

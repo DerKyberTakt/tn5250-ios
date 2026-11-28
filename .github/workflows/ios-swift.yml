@@ -116,6 +116,10 @@ jobs:
             shot 13-find 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=source SIMCTL_CHILD_TN5250_UITEST_FIND=orders
             shot 14-window 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=window
             shot 15-split 16 SIMCTL_CHILD_TN5250_AUTOCONNECT=pub400.com:23,pub400.com:23 SIMCTL_CHILD_TN5250_UITEST_SPLIT=1
+            shot 16-sql 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=sql
+            shot 17-file-text 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=text
+            shot 18-file-grid 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=grid
+            shot 19-file-dump 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=dump
             finish
           fi
           if device iphone 'iPhone 1[5-9]( Pro)? \('; then
@@ -129,6 +133,9 @@ jobs:
             shot 9-session-wide 16 SIMCTL_CHILD_TN5250_AUTOCONNECT=pub400.com:23 SIMCTL_CHILD_TN5250_UITEST_WIDE=1
             shot 11-source 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=source
             shot 14-window 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=window
+            shot 16-sql 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=sql
+            shot 17-file-text 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=text
+            shot 18-file-grid 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=grid
             finish
           fi
           ls -la shots

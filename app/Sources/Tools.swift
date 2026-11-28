@@ -29,6 +29,8 @@ struct ToolTarget: Identifiable {
     let profile: ConnectionProfile
     let user: String
     let password: String
+    /// Pictures of a test run: the tool shows this sample and talks to no host.
+    var sample = ""
 }
 
 /// A tool that still needs a user and a password (the connection has none saved).
@@ -98,8 +100,15 @@ struct ToolHost: View {
 
     var body: some View {
         switch target.kind {
-        case .sql: ScriptView(target: target)
-        case .files: FilesView(target: target)
+        case .sql:
+            ScriptView(target: target)
+        case .files:
+            if target.sample.isEmpty {
+                FilesView(target: target)
+            } else {
+                FileViewer(name: target.sample == "grid" ? "orders.csv" : (target.sample == "dump" ? "libmain.a" : "ORDCHK.rpgle"),
+                           source: FileSource.sample(target.sample))
+            }
         }
     }
 }
@@ -165,19 +174,20 @@ struct ScriptResult: Identifiable {
         }
     }
 
-    /// The rows as CSV (RFC 4180): for the share sheet.
-    var csv: String {
-        func cell(_ text: String) -> String {
-            if text.contains(",") || text.contains("\"") || text.contains("\n") || text.contains("\r") {
-                return "\"" + text.replacingOccurrences(of: "\"", with: "\"\"") + "\""
-            }
-            return text
-        }
-        var lines = [columns.map(cell).joined(separator: ",")]
-        for row in rows {
-            lines.append(row.map { cell($0 ?? "") }.joined(separator: ","))
-        }
-        return lines.joined(separator: "\r\n") + "\r\n"
+    /// The start of the statement, for its tab.
+    var tabLabel: String {
+        let flat = statement.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+        return flat.count > 18 ? String(flat.prefix(18)) + "..." : flat
+    }
+
+    /// The statement gave rows to show in a grid.
+    var hasGrid: Bool {
+        return kind == "rows" && !columns.isEmpty
+    }
+
+    /// The text of a cell; nil is a NULL.
+    func cell(_ r: Int, _ c: Int) -> String? {
+        return r < rows.count && c < rows[r].count ? rows[r][c] : ""
     }
 }
 
@@ -201,7 +211,10 @@ final class ScriptModel: ObservableObject {
     @Published var text: String {
         didSet { UserDefaults.standard.set(text, forKey: key) }
     }
+    /// One result for each statement that ran, the oldest first: the tabs under the script.
     @Published var results: [ScriptResult] = []
+    /// The result whose tab is open.
+    @Published var selected: UUID?
     @Published var running = false
     @Published var status = "Ready"
 
@@ -210,21 +223,73 @@ final class ScriptModel: ObservableObject {
     private let key: String
     private let queue = DispatchQueue(label: "tn5250.script")
     private var counter = 0
+    /// Older results go when there are more than this many.
+    private static let keep = 30
+    /// The line earlier versions put on top of a new script; it is a hint now, not text.
+    private static let oldHint = "-- SQL, CL: commands and QSH: lines. End a statement with ;\n"
+    private static let oldSample = "SELECT CURRENT SERVER, CURRENT USER, CURRENT TIMESTAMP FROM SYSIBM.SYSDUMMY1;\n"
 
     init(target: ToolTarget) {
         let p = target.profile
         title = p.title
         let storeKey = "script." + p.id.uuidString
         key = storeKey
-        text = UserDefaults.standard.string(forKey: storeKey)
-            ?? "-- SQL, CL: commands and QSH: lines. End a statement with ;\nSELECT CURRENT SERVER, CURRENT USER, CURRENT TIMESTAMP FROM SYSIBM.SYSDUMMY1;\n"
+        if !target.sample.isEmpty {
+            // Pictures of a test run: a script and results that come from no host.
+            script = nil
+            text = "SELECT ORDNO, CUSTOMER, ITEM, QTY, PRICE FROM SALES.ORDERS\n  WHERE SHIPDATE IS NULL ORDER BY ORDNO;\nCL: CHKOBJ OBJ(SALES/ORDERS) OBJTYPE(*FILE);\n"
+            results = ScriptModel.sampleResults()
+            counter = results.count
+            selected = results.first?.id
+            status = "Ready  -  job 123456/QUSER/QZRCSRVS"
+            return
+        }
+        var saved = UserDefaults.standard.string(forKey: storeKey) ?? ""
+        if saved.hasPrefix(ScriptModel.oldHint) {
+            saved = String(saved.dropFirst(ScriptModel.oldHint.count))
+            if saved == ScriptModel.oldSample { saved = "" }
+        }
+        text = saved
         script = MobileNewScript(p.host, 0, p.tls, p.trustAnyCertificate, target.user, target.password)
+    }
+
+    private static func sampleResults() -> [ScriptResult] {
+        var rows = ScriptResult(statement: "SELECT ORDNO, CUSTOMER, ITEM, QTY, PRICE FROM SALES.ORDERS\n  WHERE SHIPDATE IS NULL ORDER BY ORDNO")
+        rows.number = 1
+        rows.kind = "rows"
+        rows.columns = ["ORDNO", "CUSTOMER", "ITEM", "QTY", "PRICE", "SHIPDATE"]
+        rows.rows = (1...60).map { n -> [String?] in
+            ["\(100200 + n)", "Sample Customer \(n % 7 + 1), Inc.", "ITEM-\(n * 37 % 900 + 100)", "\(n % 12 + 1)",
+             "\(n * 3 % 40 + 5).50", nil]
+        }
+        rows.more = true
+        rows.elapsedMs = 38
+        var command = ScriptResult(statement: "CL: CHKOBJ OBJ(SALES/ORDERS) OBJTYPE(*FILE)")
+        command.number = 2
+        command.elapsedMs = 12
+        var failed = ScriptResult(statement: "SELECT * FROM SALES.ORDRES")
+        failed.number = 3
+        failed.kind = "error"
+        failed.messages = ["SQL0204  ORDRES in SALES type *FILE not found."]
+        return [rows, command, failed]
+    }
+
+    /// The result of the open tab.
+    var current: ScriptResult? {
+        return results.first(where: { $0.id == selected }) ?? results.last
     }
 
     /// The statements of the script as it is now.
     var statements: [ScriptStatement] {
         guard let script = script, let data = script.statements(text).data(using: .utf8) else { return [] }
         return (try? JSONDecoder().decode([ScriptStatement].self, from: data)) ?? []
+    }
+
+    /// Puts an example at the end of the script, on a line of its own.
+    func insert(_ example: String) {
+        var next = text
+        if !next.isEmpty && !next.hasSuffix("\n") { next += "\n" }
+        text = next + example + "\n"
     }
 
     /// Runs statements in order and stops at the first one the host refuses.
@@ -255,7 +320,12 @@ final class ScriptModel: ObservableObject {
                     self.counter += 1
                     result.number = self.counter
                     for index in self.results.indices { self.results[index].more = false }
-                    self.results.insert(result, at: 0)
+                    self.results.append(result)
+                    if self.results.count > ScriptModel.keep {
+                        self.results.removeFirst(self.results.count - ScriptModel.keep)
+                    }
+                    // The tab of the newest result opens: the last one, or the one that failed.
+                    self.selected = result.id
                 }
                 if failed { break }
             }
@@ -300,6 +370,20 @@ final class ScriptModel: ObservableObject {
         }
     }
 
+    /// Closes the tab of one result; the tab beside it opens.
+    func close(_ id: UUID) {
+        guard let index = results.firstIndex(where: { $0.id == id }) else { return }
+        results.remove(at: index)
+        if selected == id {
+            selected = results.isEmpty ? nil : results[min(index, results.count - 1)].id
+        }
+    }
+
+    func clear() {
+        results = []
+        selected = nil
+    }
+
     /// Asks the host to stop the running SQL statement.
     func stop() {
         script?.cancel()
@@ -313,6 +397,8 @@ final class ScriptModel: ObservableObject {
 struct ScriptView: View {
     @StateObject private var model: ScriptModel
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("grid.fontSize") private var gridSize = 13.0
+    @State private var showExamples = false
 
     init(target: ToolTarget) {
         _model = StateObject(wrappedValue: ScriptModel(target: target))
@@ -320,40 +406,34 @@ struct ScriptView: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                TextEditor(text: $model.text)
-                    .font(.system(size: 15, design: .monospaced))
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .scrollContentBackground(.hidden)
-                    .background(Color(white: 0.10))
-                    .frame(minHeight: 110, maxHeight: 240)
-                controls
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        if model.results.isEmpty {
-                            Text("Results appear here, the newest on top.")
-                                .font(.subheadline)
-                                .foregroundColor(.secondary)
-                                .padding(.top, 20)
-                                .frame(maxWidth: .infinity)
-                        }
-                        ForEach(model.results) { result in
-                            ResultCard(result: result, running: model.running) {
-                                model.fetchMore(result.id)
-                            }
+            GeometryReader { geo in
+                VStack(spacing: 0) {
+                    editor
+                        .frame(height: min(max(geo.size.height * 0.3, 96), 260))
+                    controls
+                    if model.results.isEmpty {
+                        Text("Results appear here, a tab for each statement.")
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                            .padding(20)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    } else {
+                        tabs
+                        if let result = model.current {
+                            ResultPane(result: result, running: model.running, fontSize: $gridSize,
+                                       note: { model.status = $0 }, more: { model.fetchMore(result.id) })
+                                .id(result.id)
                         }
                     }
-                    .padding(12)
+                    Text(verbatim: model.status)
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .background(AppColors.bar)
                 }
-                Text(verbatim: model.status)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
-                    .background(AppColors.bar)
             }
             .background(AppColors.page.ignoresSafeArea())
             .navigationTitle(Text(verbatim: "SQL  -  " + model.title))
@@ -365,145 +445,377 @@ struct ScriptView: View {
                         dismiss()
                     }
                 }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        showExamples = true
+                    } label: {
+                        Image(systemName: "info.circle")
+                    }
+                    .accessibilityLabel("Examples")
+                    .popover(isPresented: $showExamples) {
+                        ScriptExamples { example in
+                            model.insert(example)
+                            showExamples = false
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The script. An empty one shows a hint in grey that is not part of the text.
+    private var editor: some View {
+        ZStack(alignment: .topLeading) {
+            TextEditor(text: $model.text)
+                .font(.system(size: 15, design: .monospaced))
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .scrollContentBackground(.hidden)
+                .background(Color(white: 0.10))
+            if model.text.isEmpty {
+                Text("SQL, CL: and QSH: statements, each ended with a semicolon. The i on top has examples.")
+                    .font(.system(size: 15, design: .monospaced))
+                    .foregroundColor(Color(white: 0.42))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 8)
+                    .allowsHitTesting(false)
             }
         }
     }
 
     private var controls: some View {
         HStack(spacing: 10) {
-            Button {
-                model.run(model.statements)
-            } label: {
-                Label("Run all", systemImage: "play.fill")
+            // One key runs the script and, while it runs, stops it: the row keeps its width.
+            if model.running {
+                Button(role: .destructive) {
+                    model.stop()
+                } label: {
+                    Label("Stop", systemImage: "stop.fill")
+                        .fixedSize()
+                }
+                .buttonStyle(.borderedProminent)
+            } else {
+                Button {
+                    model.run(model.statements)
+                } label: {
+                    Label("Run all", systemImage: "play.fill")
+                        .fixedSize()
+                }
+                .buttonStyle(.borderedProminent)
             }
-            .buttonStyle(.borderedProminent)
-            .disabled(model.running)
             Menu {
                 ForEach(model.statements) { statement in
                     Button(statement.label) { model.run([statement]) }
                 }
             } label: {
                 Label("Run one", systemImage: "play")
+                    .fixedSize()
             }
             .buttonStyle(.bordered)
             .disabled(model.running)
             if model.running {
-                Button(role: .destructive) {
-                    model.stop()
-                } label: {
-                    Label("Stop", systemImage: "stop.fill")
-                }
-                .buttonStyle(.bordered)
                 ProgressView()
             }
-            Spacer()
-            Button("Clear") { model.results = [] }
+            Spacer(minLength: 0)
+            Button("Clear") { model.clear() }
+                .fixedSize()
                 .disabled(model.results.isEmpty || model.running)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(AppColors.bar)
     }
-}
 
-/// One result: the statement, what it did, messages, and the rows as a grid.
-struct ResultCard: View {
-    let result: ScriptResult
-    let running: Bool
-    let more: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top) {
-                Text(verbatim: "\(result.number)")
-                    .font(.system(size: 12, weight: .bold, design: .monospaced))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Color(white: 0.3))
-                    .cornerRadius(4)
-                Text(verbatim: result.statement)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundColor(.secondary)
-                    .lineLimit(3)
-                Spacer(minLength: 6)
-                if result.kind == "rows" && !result.rows.isEmpty {
-                    ShareLink(item: result.csv) {
-                        Image(systemName: "square.and.arrow.up")
+    /// A tab for each result; the newest one comes into view.
+    private var tabs: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(model.results) { result in
+                        ResultTab(result: result, selected: result.id == model.current?.id,
+                                  select: { model.selected = result.id }, close: { model.close(result.id) })
+                            .id(result.id)
                     }
-                    .accessibilityLabel("Share as CSV")
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+            }
+            .background(Color(white: 0.05))
+            .onChange(of: model.selected) { id in
+                if let id = id {
+                    withAnimation { proxy.scrollTo(id, anchor: .trailing) }
                 }
             }
+        }
+    }
+}
+
+/// The tab of one result: its number, the start of its statement, and a key to close it.
+struct ResultTab: View {
+    let result: ScriptResult
+    let selected: Bool
+    let select: () -> Void
+    let close: () -> Void
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(verbatim: "\(result.number)")
+                .font(.system(size: 12, weight: .bold, design: .monospaced))
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(result.kind == "error" ? Color.red.opacity(0.75) : Color(white: selected ? 0.5 : 0.3))
+                .cornerRadius(4)
+            Text(verbatim: result.tabLabel)
+                .font(.system(size: 13, weight: selected ? .semibold : .regular, design: .monospaced))
+                .lineLimit(1)
+            Button(action: close) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+                    .frame(width: 24, height: 24)
+            }
+            .foregroundColor(Color(white: 0.7))
+            .accessibilityLabel("Close this result")
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .padding(.vertical, 4)
+        .background(selected ? Color(white: 0.28) : Color(white: 0.14))
+        .foregroundColor(.white)
+        .cornerRadius(8)
+        .contentShape(Rectangle())
+        .onTapGesture(perform: select)
+    }
+}
+
+/// One result: the statement, what it did, its messages, and its rows as a grid with the
+/// keys to copy them and to hand them on as a file.
+struct ResultPane: View {
+    let result: ScriptResult
+    let running: Bool
+    @Binding var fontSize: Double
+    /// A word for the status line ("Copied 1 cell").
+    let note: (String) -> Void
+    let more: () -> Void
+    @State private var selection: GridCell?
+    @State private var shared: SharedFile?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            summary
+            if result.hasGrid {
+                actions
+                if let at = selection {
+                    cellLine(at)
+                }
+                DataGrid(columns: result.columns, rowCount: result.rows.count, cell: result.cell,
+                         selection: $selection, fontSize: $fontSize)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .sheet(item: $shared) { file in
+            ActivityView(items: [file.url])
+        }
+    }
+
+    private var summary: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(verbatim: result.statement)
+                .font(.system(size: 12, design: .monospaced))
+                .foregroundColor(.secondary)
+                .lineLimit(2)
             Text(verbatim: result.summary)
                 .font(.subheadline.weight(.semibold))
                 .foregroundColor(result.kind == "error" ? .red : .primary)
-            ForEach(Array(result.messages.enumerated()), id: \.offset) { item in
-                Text(verbatim: item.element)
-                    .font(.system(size: 12, design: .monospaced))
-                    .foregroundColor(result.kind == "error" ? .red : .secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            if result.kind == "rows" && !result.columns.isEmpty {
-                ResultGrid(columns: result.columns, rows: result.rows)
-                if result.more {
-                    Button("More rows", action: more)
-                        .buttonStyle(.bordered)
-                        .disabled(running)
+            if !result.messages.isEmpty {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 3) {
+                        ForEach(Array(result.messages.enumerated()), id: \.offset) { item in
+                            Text(verbatim: item.element)
+                                .font(.system(size: 12, design: .monospaced))
+                                .foregroundColor(result.kind == "error" ? .red : .secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .textSelection(.enabled)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .frame(maxHeight: result.hasGrid ? 52 : .infinity)
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppColors.card)
-        .cornerRadius(12)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    private var actions: some View {
+        HStack(spacing: 10) {
+            Menu {
+                Button("The cell") {
+                    if let at = selection { copy(result.cell(at.row, at.col) ?? "", "1 cell") }
+                }
+                .disabled(selection == nil)
+                Button("Its row") {
+                    if let at = selection {
+                        copy(GridText.row(at.row, columnCount: result.columns.count, cell: result.cell), "1 row")
+                    }
+                }
+                .disabled(selection == nil)
+                Button("Its column") {
+                    if let at = selection, at.col < result.columns.count {
+                        copy(GridText.column(at.col, name: result.columns[at.col], rowCount: result.rows.count, cell: result.cell),
+                             "1 column")
+                    }
+                }
+                .disabled(selection == nil)
+                Divider()
+                Button("All rows, to paste into a spreadsheet") {
+                    copy(GridText.tabbed(columns: result.columns, columnCount: result.columns.count,
+                                         rowCount: result.rows.count, cell: result.cell), rowsText)
+                }
+                Button("All rows, as CSV") {
+                    copy(GridText.csv(columns: result.columns, rowCount: result.rows.count, cell: result.cell), rowsText)
+                }
+            } label: {
+                Label("Copy", systemImage: "doc.on.doc")
+                    .fixedSize()
+            }
+            .buttonStyle(.bordered)
+            Button {
+                export()
+            } label: {
+                Label("Export", systemImage: "square.and.arrow.up")
+                    .fixedSize()
+            }
+            .buttonStyle(.bordered)
+            if result.more {
+                Button(action: more) {
+                    Text("More rows")
+                        .fixedSize()
+                }
+                .buttonStyle(.bordered)
+                .disabled(running)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .padding(.bottom, 7)
+    }
+
+    private var rowsText: String {
+        return result.rows.count == 1 ? "1 row" : "\(result.rows.count) rows"
+    }
+
+    /// The cell that is picked, with all of its text (the grid cuts long values short).
+    private func cellLine(_ at: GridCell) -> some View {
+        let name = at.col < result.columns.count ? result.columns[at.col] : ""
+        let value = result.cell(at.row, at.col)
+        return Text(verbatim: name + " = " + (value ?? "NULL"))
+            .font(.system(size: 13, design: .monospaced))
+            .lineLimit(3)
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(Color(white: 0.16))
+    }
+
+    private func copy(_ text: String, _ what: String) {
+        UIPasteboard.general.string = text
+        note("Copied " + what)
+    }
+
+    /// Hands the rows on as a CSV file: Save to Files, AirDrop, Mail and the like.
+    private func export() {
+        let text = GridText.csv(columns: result.columns, rowCount: result.rows.count, cell: result.cell)
+        if let url = GridText.file(named: "result-\(result.number).csv", text: text) {
+            shared = SharedFile(url: url)
+        } else {
+            note("The file could not be written")
+        }
     }
 }
 
-/// Rows and columns in a fixed-width type; it scrolls sideways when it is wider than the screen.
-struct ResultGrid: View {
-    let columns: [String]
-    let rows: [[String?]]
+/// Examples of what a script can hold. A tap puts one into the script.
+struct ScriptExamples: View {
+    let insert: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
 
-    /// The width of each column in points: the widest of the name and the first rows.
-    private var widths: [CGFloat] {
-        var lengths = columns.map { $0.count }
-        for row in rows.prefix(200) {
-            for (index, value) in row.enumerated() where index < lengths.count {
-                lengths[index] = max(lengths[index], (value ?? "-").count)
-            }
-        }
-        return lengths.map { CGFloat(min(max($0, 3), 44)) * 7.9 + 18 }
+    private struct Example: Identifiable {
+        let id: Int
+        let title: String
+        let text: String
     }
 
+    private struct Chapter: Identifiable {
+        let id: Int
+        let title: String
+        let note: String
+        let items: [Example]
+    }
+
+    private let chapters: [Chapter] = [
+        Chapter(id: 0, title: "SQL", note: "SQL runs in a database server job of the system. A query shows its rows in a grid.", items: [
+            Example(id: 1, title: "Where am I signed on, and as whom",
+                    text: "SELECT CURRENT SERVER, CURRENT USER, CURRENT TIMESTAMP FROM SYSIBM.SYSDUMMY1;"),
+            Example(id: 2, title: "The first rows of a file",
+                    text: "SELECT * FROM MYLIB.MYFILE FETCH FIRST 100 ROWS ONLY;"),
+            Example(id: 3, title: "The files of a library",
+                    text: "SELECT TABLE_NAME, TABLE_TEXT FROM QSYS2.SYSTABLES WHERE TABLE_SCHEMA = 'MYLIB' ORDER BY TABLE_NAME;"),
+            Example(id: 4, title: "The jobs that use the most processor time",
+                    text: "SELECT JOB_NAME, SUBSYSTEM, JOB_STATUS, CPU_TIME FROM TABLE(QSYS2.ACTIVE_JOB_INFO()) ORDER BY CPU_TIME DESC FETCH FIRST 25 ROWS ONLY;"),
+        ]),
+        Chapter(id: 1, title: "CL commands", note: "Start the line with CL: to run a command. It runs in a job of its own, not in your 5250 session, and shows its messages. A command that would show a screen (DSP, WRK) has nowhere to show it.", items: [
+            Example(id: 5, title: "Is an object there", text: "CL: CHKOBJ OBJ(MYLIB/MYFILE) OBJTYPE(*FILE);"),
+            Example(id: 6, title: "Call a program", text: "CL: CALL PGM(MYLIB/MYPGM) PARM('A');"),
+        ]),
+        Chapter(id: 2, title: "Qshell and PASE", note: "QSH: runs a Qshell command line, PASE: one of the PASE shell. What they print comes back as messages.", items: [
+            Example(id: 7, title: "List a folder", text: "QSH: ls -l /home;"),
+            Example(id: 8, title: "A PASE command", text: "PASE: /QOpenSys/usr/bin/uname -a;"),
+        ]),
+    ]
+
     var body: some View {
-        let widths = self.widths
-        ScrollView(.horizontal, showsIndicators: true) {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 0) {
-                    ForEach(columns.indices, id: \.self) { index in
-                        Text(verbatim: columns[index])
-                            .font(.system(size: 13, weight: .semibold, design: .monospaced))
-                            .lineLimit(1)
-                            .frame(width: widths[index], alignment: .leading)
-                    }
+        NavigationStack {
+            List {
+                Section {
+                    Text("End every statement with a semicolon. Run all runs them from the top and stops at the first one that fails; Run one runs the one you pick. A line that starts with -- is a comment.")
+                    Text("Each statement gets a tab with its result. Tap a cell to see all of it; Copy and Export are above the grid; two fingers change the size of the type.")
                 }
-                .padding(.vertical, 5)
-                .background(Color(white: 0.22))
-                ForEach(rows.indices, id: \.self) { r in
-                    HStack(spacing: 0) {
-                        ForEach(columns.indices, id: \.self) { c in
-                            Text(verbatim: c < rows[r].count ? (rows[r][c] ?? "-") : "")
-                                .font(.system(size: 13, design: .monospaced))
-                                .foregroundColor(c < rows[r].count && rows[r][c] == nil ? .secondary : .primary)
-                                .lineLimit(1)
-                                .frame(width: widths[c], alignment: .leading)
+                .font(.subheadline)
+                ForEach(chapters) { chapter in
+                    Section {
+                        ForEach(chapter.items) { item in
+                            Button {
+                                insert(item.text)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(verbatim: item.title)
+                                        .font(.subheadline)
+                                        .foregroundColor(.primary)
+                                    Text(verbatim: item.text)
+                                        .font(.system(size: 12, design: .monospaced))
+                                        .foregroundColor(AppColors.accent)
+                                        .multilineTextAlignment(.leading)
+                                }
+                            }
                         }
+                    } header: {
+                        Text(verbatim: chapter.title)
+                    } footer: {
+                        Text(verbatim: chapter.note)
                     }
-                    .padding(.vertical, 3)
-                    .background(r % 2 == 1 ? Color(white: 0.17) : Color.clear)
                 }
             }
-            .padding(.horizontal, 6)
+            .navigationTitle("Examples")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
         }
+        .frame(minWidth: 380, minHeight: 540)
+        .preferredColorScheme(.dark)
+        .tint(AppColors.accent)
     }
 }
 
@@ -528,14 +840,6 @@ struct FileEntry: Decodable, Identifiable, Equatable {
         }
         return parts.joined(separator: "  -  ")
     }
-}
-
-/// The text of a file as the Go core read it.
-struct FileText: Decodable {
-    let text: String
-    let ccsid: Int
-    let truncated: Bool
-    let binary: Bool
 }
 
 /// A local file to hand to the share sheet.
@@ -703,25 +1007,59 @@ final class FilesModel: ObservableObject {
         }
     }
 
-    /// Reads a file as text (at most 1 MB).
-    func read(_ entry: FileEntry, done: @escaping (FileText?, String) -> Void) {
-        guard let files = files else { return }
-        let source = child(entry.name)
+    /// Runs one call that answers with JSON; done gets the JSON, or what went wrong.
+    private func ask(_ call: @escaping (MobileFiles, NSErrorPointer) -> String, done: @escaping (String, String) -> Void) {
+        guard let files = files else {
+            done("", "The file server client could not be made.")
+            return
+        }
         queue.async {
             var json = ""
             var failure = ""
             do {
+                // A call that returns text hands its error back through a pointer.
                 var problem: NSError?
-                json = files.readText(source, maxBytes: 0, error: &problem)
+                json = call(files, &problem)
                 if let problem = problem { throw problem }
             } catch {
                 failure = error.localizedDescription
             }
-            let text = (json.data(using: .utf8)).flatMap { try? JSONDecoder().decode(FileText.self, from: $0) }
             DispatchQueue.main.async {
-                done(text, failure)
+                done(json, failure)
             }
         }
+    }
+
+    /// Reads a file as text (at most 1 MB), whatever its name is.
+    func read(_ path: String, done: @escaping (FileText?, String) -> Void) {
+        ask({ files, problem in files.readText(path, maxBytes: 0, error: problem) }, done: { json, failure in
+            let text = (json.data(using: .utf8)).flatMap { try? JSONDecoder().decode(FileText.self, from: $0) }
+            done(failure.isEmpty ? text : nil, failure)
+        })
+    }
+
+    /// Reads the first sheet of an Excel workbook.
+    func readSheet(_ path: String, done: @escaping (SheetData?, String) -> Void) {
+        ask({ files, problem in files.readSheet(path, error: problem) }, done: { json, failure in
+            let sheet = (json.data(using: .utf8)).flatMap { try? JSONDecoder().decode(SheetData.self, from: $0) }
+            done(failure.isEmpty ? sheet : nil, failure.isEmpty && sheet == nil ? "The workbook could not be read." : failure)
+        })
+    }
+
+    /// Saves text over a file, in the form the file was read in; done gets the new form.
+    func write(_ path: String, text: String, form: String, done: @escaping (String?, String) -> Void) {
+        ask({ files, problem in files.writeText(path, text: text, form: form, error: problem) }, done: { next, failure in
+            done(failure.isEmpty ? next : nil, failure)
+        })
+    }
+
+    /// One file of the current folder for the viewer.
+    func source(for entry: FileEntry) -> FileSource {
+        let path = child(entry.name)
+        return FileSource(
+            read: { [weak self] done in self?.read(path, done: done) },
+            sheet: { [weak self] done in self?.readSheet(path, done: done) },
+            write: { [weak self] text, form, done in self?.write(path, text: text, form: form, done: done) })
     }
 
     func close() {
@@ -739,6 +1077,8 @@ struct FilesView: View {
     @State private var newName = ""
     @State private var renaming: FileEntry?
     @State private var deleting: FileEntry?
+    /// A file was saved in the viewer: the list is read again when the viewer closes.
+    @State private var saved = false
 
     init(target: ToolTarget) {
         _model = StateObject(wrappedValue: FilesModel(target: target))
@@ -813,9 +1153,17 @@ struct FilesView: View {
             .onAppear {
                 if model.entries.isEmpty && model.error.isEmpty { model.start() }
             }
-            .sheet(item: $viewing) { entry in
-                FileTextView(model: model, entry: entry)
-            }
+            // The whole screen for a file, not a card in the middle of it.
+            .fullScreenCover(item: $viewing, onDismiss: {
+                if saved {
+                    saved = false
+                    model.refresh()
+                }
+            }, content: { entry in
+                FileViewer(name: entry.name, source: model.source(for: entry), onSaved: { saved = true })
+                    .preferredColorScheme(.dark)
+                    .tint(AppColors.accent)
+            })
             .sheet(item: $shared) { file in
                 ActivityView(items: [file.url])
             }
@@ -915,66 +1263,6 @@ struct FilesView: View {
                     .frame(width: 36, height: 36)
             }
             .accessibilityLabel(Text(verbatim: "Actions for " + entry.name))
-        }
-    }
-}
-
-/// A file of the host as text.
-struct FileTextView: View {
-    @ObservedObject var model: FilesModel
-    let entry: FileEntry
-    @Environment(\.dismiss) private var dismiss
-    @State private var file: FileText?
-    @State private var failure = ""
-    @State private var loading = true
-
-    var body: some View {
-        NavigationStack {
-            Group {
-                if loading {
-                    ProgressView()
-                } else if !failure.isEmpty {
-                    Text(verbatim: failure)
-                        .foregroundColor(.red)
-                        .padding()
-                } else if let file = file, file.binary {
-                    Text("This file is not text. Use Download in the list to get it onto this device.")
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(30)
-                } else if let file = file {
-                    ScrollView([.vertical, .horizontal]) {
-                        Text(verbatim: file.text)
-                            .font(.system(size: 13, design: .monospaced))
-                            .textSelection(.enabled)
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .safeAreaInset(edge: .bottom) {
-                        Text(verbatim: "CCSID \(file.ccsid)" + (file.truncated ? "  -  only the first part is shown" : ""))
-                            .font(.system(size: 12, design: .monospaced))
-                            .foregroundColor(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 5)
-                            .background(AppColors.bar)
-                    }
-                }
-            }
-            .navigationTitle(Text(verbatim: entry.name))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
-            .onAppear {
-                model.read(entry) { text, error in
-                    file = text
-                    failure = text == nil && error.isEmpty ? "The file could not be read." : error
-                    loading = false
-                }
-            }
         }
     }
 }

@@ -53,10 +53,12 @@ Free, without ads, accounts or telemetry.
   quick scan list on the home screen that can be copied, shared or typed into a session.
 - Source code colours in SEU for RPG (fixed and free form, embedded SQL), CL, DDS, SQL
   and C.
-- Run SQL Scripts: SQL statements, `CL:` commands and `QSH:` lines, results as a grid,
-  shared as CSV.
-- Files: browse the integrated file system, read text files, download, upload, rename,
-  delete.
+- Run SQL Scripts: SQL statements, `CL:` commands and `QSH:` lines; a tab for each
+  result, its rows in a grid to copy by cell, row, column or as a whole, or to export as
+  CSV.
+- Files: browse the integrated file system; read any text file and change it in place
+  (in its own code page and line ends), delimited text and Excel sheets as a grid, a byte
+  dump for what is not text; download, upload, rename, delete.
 - Themes (Classic, Midnight, Amber, Paper, or your own colours), cursor styles.
 
 ## What it does not do yet

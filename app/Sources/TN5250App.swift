@@ -72,7 +72,8 @@ struct RootView: View {
     /// TN5250_UITEST_DEMO=menu|source opens a built-in screen (no host);
     /// TN5250_AUTOCONNECT=host[:port][,host[:port]] opens a session per entry
     /// (as a 27x132 terminal with TN5250_UITEST_WIDE; TN5250_UITEST_SPLIT shows two of
-    /// them side by side); TN5250_UITEST_DEMO=window opens the built-in enhanced screen.
+    /// them side by side); TN5250_UITEST_DEMO=window opens the built-in enhanced screen;
+    /// TN5250_UITEST_TOOL=sql|text|grid|dump opens a tool with a sample (no host).
     private func applyTestHooks() {
         if hooksApplied { return }
         hooksApplied = true
@@ -90,6 +91,17 @@ struct RootView: View {
             profile.name = "Demo"
             profile.host = "demo"
             sessions.openDemo(profile, kind: kind)
+        }
+        if let sample = env["TN5250_UITEST_TOOL"], !sample.isEmpty {
+            store.onboarded = true
+            var profile = ConnectionProfile()
+            profile.name = "Demo"
+            profile.host = "demo"
+            // The cover comes up when the first screen stands.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                sessions.tool = ToolTarget(kind: sample == "sql" ? .sql : .files, profile: profile,
+                                           user: "", password: "", sample: sample)
+            }
         }
         if let targets = env["TN5250_AUTOCONNECT"], !targets.isEmpty {
             store.onboarded = true
@@ -376,9 +388,10 @@ struct SessionView: View {
     @FocusState private var findFocused: Bool
 
     /// The keyboard is wanted and the session can take keys. The find bar has the keyboard
-    /// while it is open, the scanner while its sheet is up.
+    /// while it is open, the scanner while its sheet is up, a tool while it covers the session.
     private var keyboardUp: Bool {
         return front && showKeyboard && model.status.connected && !showScanner && !finding
+            && sessions.tool == nil && sessions.toolRequest == nil
     }
 
     private var keyBar: some View {

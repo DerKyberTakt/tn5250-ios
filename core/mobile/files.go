@@ -135,12 +135,18 @@ type textJSON struct {
 	CCSID     int    `json:"ccsid"`
 	Truncated bool   `json:"truncated"`
 	Binary    bool   `json:"binary"`
+	Size      int64  `json:"size"`
+	Form      string `json:"form"`
+	Editable  bool   `json:"editable"`
 }
 
 // ReadText reads up to maxBytes of a file (0 = 1 MB, at most 16 MB) and decodes it by the
-// file's CCSID. The JSON is {"text", "ccsid" (the one used to decode, 0 for binary),
-// "truncated" (the file is longer than maxBytes), "binary"}. A file that is not text has
-// binary true and an empty text.
+// file's CCSID, whatever the name of the file is. The JSON is {"text", "ccsid" (the one used
+// to decode, 0 for binary), "truncated" (only the first part is in text), "binary", "size"
+// (the bytes of the file on the host, -1 when not known), "form" (to hand to WriteText),
+// "editable" (the text gives the same bytes back, so it can be changed and saved)}. Lines
+// end in LF when the file has CR LF throughout. A file that is not text has binary true and
+// a dump of its first 64 KB as text (offset, bytes in hex, characters).
 func (f *Files) ReadText(path string, maxBytes int) (string, error) {
 	if maxBytes <= 0 {
 		maxBytes = 1 << 20
@@ -152,15 +158,28 @@ func (f *Files) ReadText(path string, maxBytes int) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	size, modified := int64(-1), int64(0)
+	if st, err := cl.Stat(path); err == nil {
+		size, modified = int64(st.Size), unixOf(st)
+	}
 	data, reported, truncated, err := cl.ReadAll(path, maxBytes)
 	if err != nil {
 		return "", f.done(cl, err)
 	}
 	ccsid := guessCCSID(data, int(reported))
 	if isBinary(data, ccsid) {
-		return marshal(textJSON{Truncated: truncated, Binary: true}), nil
+		shown := data
+		if len(shown) > dumpBytes {
+			shown, truncated = shown[:dumpBytes], true
+		}
+		return marshal(textJSON{Text: hexDump(shown), Truncated: truncated, Binary: true, Size: size}), nil
 	}
-	return marshal(textJSON{Text: decodeText(data, ccsid, truncated), CCSID: ccsid, Truncated: truncated}), nil
+	if truncated {
+		return marshal(textJSON{Text: decodeText(data, ccsid, true), CCSID: ccsid, Truncated: true, Size: size}), nil
+	}
+	text, form, editable := readForm(data, ccsid)
+	form.size, form.modified = size, modified
+	return marshal(textJSON{Text: text, CCSID: ccsid, Size: size, Form: form.String(), Editable: editable}), nil
 }
 
 // Download copies a host file to a local file, byte for byte. A partial local file is

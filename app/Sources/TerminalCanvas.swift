@@ -50,6 +50,12 @@ final class TerminalCanvas: UIView, UIKeyInput {
     }
     override var inputView: UIView? { return ownKeyboard }
 
+    /// The session wants the keyboard (the Keyboard key of the key bar, a connection, no
+    /// sheet in front). Without it this view does not take the keys, whoever asks: a tap, or
+    /// iOS bringing the keyboard back after the device was turned. The key bar then stands
+    /// at the bottom of the session and must not come up a second time on a keyboard.
+    var wantsKeyboard = true
+
     /// The key bar: the system shows it on top of the keyboard while this view has the keys.
     var accessory: UIView?
     override var inputAccessoryView: UIView? { return accessory }
@@ -343,7 +349,7 @@ final class TerminalCanvas: UIView, UIKeyInput {
             onFront?()
             return
         }
-        if !isFirstResponder { becomeFirstResponder() }
+        if wantsKeyboard && !isFirstResponder { becomeFirstResponder() }
         if selection != nil {
             // A tap with a selection on screen only takes the selection away.
             selection = nil
@@ -505,7 +511,7 @@ final class TerminalCanvas: UIView, UIKeyInput {
         let point = recognizer.location(in: self)
         switch recognizer.state {
         case .began:
-            if !isFirstResponder { becomeFirstResponder() }
+            if wantsKeyboard && !isFirstResponder { becomeFirstResponder() }
             if let index = cellIndex(at: point, clamped: false), character(at: index) != " " {
                 let word = wordRange(around: index)
                 heldWord = word
@@ -555,7 +561,7 @@ final class TerminalCanvas: UIView, UIKeyInput {
 
     // MARK: keyboard
 
-    override var canBecomeFirstResponder: Bool { true }
+    override var canBecomeFirstResponder: Bool { return wantsKeyboard }
 
     var hasText: Bool { true }
 
@@ -714,6 +720,7 @@ struct TerminalView: UIViewRepresentable {
         view.front = front
         view.onFront = onFront
         view.onFindCount = onFindCount
+        view.wantsKeyboard = showKeyboard
         if view.findQuery != find { view.findQuery = find }
         if view.findCurrent != findIndex { view.findCurrent = findIndex }
         DispatchQueue.main.async {
