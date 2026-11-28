@@ -169,6 +169,8 @@ struct HomeView: View {
             .id(target.id)
             .frame(maxWidth: narrow ? .infinity : 640, maxHeight: narrow ? .infinity : 780)
             .mask(RoundedRectangle(cornerRadius: narrow ? 0 : 16).ignoresSafeArea())
+            // On a wide screen the card needs an edge: it is dark on a dimmed dark home.
+            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(white: 0.30), lineWidth: narrow ? 0 : 1))
             .padding(narrow ? 0 : 20)
             .modifier(RollFace(progress: roll, height: faceHeight, role: .incoming, flat: reduceMotion))
     }
