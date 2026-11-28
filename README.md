@@ -102,9 +102,6 @@ Tests against a real system use [PUB400.COM](https://pub400.com), a public IBM i
 - [tn5250-desktop](https://github.com/DerKyberTakt/tn5250-desktop): the desktop app for Windows, macOS and Linux.
 - [tn5250-tui](https://github.com/DerKyberTakt/tn5250-tui): the terminal for the console, where the Go engine comes from.
 
-The branch `web` is an earlier experiment, the desktop app built for iOS. It is not
-developed further.
-
 ## License
 
 Copyright (c) 2026 DerKyberTakt.
