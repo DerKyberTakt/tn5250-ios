@@ -142,6 +142,8 @@ func (t *Terminal) Click(row, col int) bool {
 // markControls flags the cells whose characters a drawn control replaces: the border of a
 // window (its top and bottom row and three columns at each side), the radio button or check
 // box character of a choice, the < and > around a push button, and the line under a menu bar.
+// The choice the selection cursor is on loses its reverse image: on a character display that
+// is how the cursor shows, here a frame is drawn around the choice.
 func markControls(cells []byte, snap tn5250.Snapshot) {
 	rows, cols := snap.Rows, snap.Cols
 	mark := func(row, col int) {
@@ -162,9 +164,16 @@ func markControls(cells []byte, snap tn5250.Snapshot) {
 		}
 	}
 	for _, sel := range snap.Selections {
-		for _, c := range sel.Choices {
+		for i, c := range sel.Choices {
 			if c.Empty {
 				continue
+			}
+			if i == sel.Cursor && c.Row >= 0 && c.Row < rows {
+				for k := 0; k < c.Width && c.Col+k < cols; k++ {
+					if p := (c.Row*cols+c.Col+k)*CellBytes + 5; c.Col+k >= 0 && p < len(cells) {
+						cells[p] &^= FlagReverse
+					}
+				}
 			}
 			if c.IndicatorCol >= 0 && (sel.Style == tn5250.StyleRadio || sel.Style == tn5250.StyleCheck) {
 				mark(c.Row, c.IndicatorCol)

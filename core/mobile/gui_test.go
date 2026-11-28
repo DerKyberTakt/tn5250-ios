@@ -100,6 +100,12 @@ func TestCellsFlagWhatAControlReplaces(t *testing.T) {
 			t.Errorf("%s (%d,%d): flagged = %v, want %v", c.name, c.row, c.col, !c.want, c.want)
 		}
 	}
+	// The radio button under the selection cursor is not shown in reverse image: its frame
+	// is drawn instead. Its attribute byte still says reverse.
+	cursor := g.Selections[0].Choices[g.Selections[0].Cursor]
+	if p := (cursor.Row*80 + cursor.Col) * CellBytes; cells[p+5]&FlagReverse != 0 || cells[p+6] != 0x21 {
+		t.Errorf("cursor choice: flags %02x, attribute %02x", cells[p+5], cells[p+6])
+	}
 	// The < and > of each push button are replaced by its drawn box; its text is not.
 	for _, b := range g.Selections[1].Choices {
 		for i := 0; i < b.Length; i++ {
