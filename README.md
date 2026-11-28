@@ -11,6 +11,7 @@ Free, without ads, accounts or telemetry.
   <img src="docs/connections.png" width="200" alt="Saved connections; a tap folds out the actions">
   <img src="docs/hotspots.png" width="200" alt="A menu with tappable options and the app's own keyboard">
   <img src="docs/source.png" width="200" alt="Source code in SEU with colours">
+  <img src="docs/enhanced.png" width="200" alt="The enhanced interface: a window with radio buttons and push buttons, a scroll bar">
 </p>
 
 ## What it does
