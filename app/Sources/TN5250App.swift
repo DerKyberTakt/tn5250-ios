@@ -248,7 +248,7 @@ struct SessionTabs: View {
                         Label(ToolKind.files.title, systemImage: ToolKind.files.icon)
                     }
                 } label: {
-                    Image(systemName: "wrench.and.screwdriver")
+                    Image(systemName: ToolKind.sql.icon)
                         .font(.system(size: 16))
                         .frame(width: 40, height: 34)
                         .background(Color(white: 0.16))

@@ -18,8 +18,9 @@ enum AppLinks {
 
 /// The home screen. On top the saved connections in a frame that grows with them: a ring
 /// around a connection says a session of it is open (green), connecting (yellow) or has lost
-/// its connection (red). Below them the project. The open sessions lie at the bottom as a
-/// deck of cards, each showing the screen its session stands on.
+/// its connection (red). The open sessions lie below them as a deck of cards, each showing
+/// the screen its session stands on. The foot of the screen is one line that stays: the
+/// project's links, folded away behind a key, and a cup of coffee.
 struct HomeView: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var sessions: SessionManager
@@ -28,6 +29,8 @@ struct HomeView: View {
     @State private var showSettings = false
     @State private var showQuickScan = false
     @State private var tipNote = false
+    /// The links of the project are folded out of the foot of the screen.
+    @State private var aboutOpen = false
     /// The connection whose actions are folded out.
     @State private var expandedID: UUID?
 
@@ -37,7 +40,8 @@ struct HomeView: View {
                 layout(geo.size)
             }
             .background(BackdropView())
-            .navigationTitle("TN5250")
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button {
@@ -98,35 +102,42 @@ struct HomeView: View {
 
     // MARK: layout
 
-    /// The connections above the deck of open sessions; on a phone that lies on its side,
-    /// beside it. Without an open session the connections have the whole screen.
+    /// The connections above the deck of open sessions, the foot under both; on a phone that
+    /// lies on its side the deck stands beside the connections. Without an open session the
+    /// connections have the screen down to the foot.
     @ViewBuilder private func layout(_ size: CGSize) -> some View {
         if sessions.sessions.isEmpty {
-            scroll(width: size.width)
+            VStack(spacing: 0) {
+                scroll(width: size.width)
+                footer
+            }
         } else if size.width > size.height && size.height < 520 {
             let panel = (size.width * 0.46).rounded()
             HStack(spacing: 0) {
-                scroll(width: size.width - panel)
+                VStack(spacing: 0) {
+                    scroll(width: size.width - panel)
+                    footer
+                }
                 deck(width: panel, height: size.height)
                     .frame(width: panel)
             }
         } else {
-            let height = min(max(size.height * 0.44, 260), 470)
+            let height = min(max((size.height - HomeStyle.footHeight - 12) * 0.46, 260), 470)
             VStack(spacing: 0) {
                 scroll(width: size.width)
                 deck(width: size.width, height: height)
+                footer
             }
         }
     }
 
-    /// The part that scrolls: the connections and the project.
+    /// The part that scrolls: the connections.
     private func scroll(width: CGFloat) -> some View {
         // A wide screen keeps the frames at a width that reads well.
         let inner = min(width - 32, 760)
         return ScrollView {
             VStack(spacing: 16) {
                 connections(width: inner)
-                about
             }
             .frame(width: max(inner, 200))
             .padding(.top, 8)
@@ -193,94 +204,118 @@ struct HomeView: View {
                 .clipped()
         }
         .padding(.horizontal, 16)
-        .padding(.bottom, 8)
+        .padding(.bottom, 2)
         .frame(maxWidth: 792)
         .frame(maxWidth: .infinity)
     }
 
-    /// The project: where the source is, who wrote it, its license, and a cup of coffee.
-    private var about: some View {
-        WireFrame("About") {
-            HStack(spacing: 8) {
-                aboutTile("chevron.left.forwardslash.chevron.right", "Source", "The repository", AppLinks.source)
-                aboutTile("person.crop.circle", "GitHub", "DerKyberTakt", AppLinks.author)
-                aboutTile("doc.text", "License", "AGPL-3.0", AppLinks.license)
-            }
+    /// The foot of the home screen, one line that stays where it is. The key on the left
+    /// folds the links of the project out (source, author, license); they take the line and
+    /// push the coffee to the right, where only its cup is left.
+    private var footer: some View {
+        HStack(spacing: 8) {
             Button {
-                if let url = AppLinks.tip {
-                    UIApplication.shared.open(url)
-                } else {
-                    tipNote = true
+                Haptics.tap()
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) {
+                    aboutOpen.toggle()
                 }
             } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "cup.and.saucer.fill")
-                        .font(.system(size: 20))
-                        .foregroundColor(Color(red: 0.93, green: 0.70, blue: 0.38))
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Buy me a cup of coffee")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundColor(.white)
-                        Text("If the app saves you time and you want to say thanks.")
-                            .font(.caption)
-                            .foregroundColor(Color(white: 0.7))
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    Spacer(minLength: 4)
-                    if AppLinks.tip == nil {
-                        Text("Soon")
-                            .font(.caption.weight(.semibold))
-                            .foregroundColor(Color(white: 0.75))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(Color(white: 0.22))
-                            .cornerRadius(6)
-                    } else {
-                        Image(systemName: "arrow.up.right")
-                            .font(.footnote.weight(.semibold))
-                            .foregroundColor(Color(white: 0.6))
-                    }
+                HStack(spacing: 6) {
+                    Image(systemName: "info.circle")
+                        .font(.system(size: 17))
+                        .foregroundColor(.white)
+                    FoldArrow(open: aboutOpen)
                 }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 11)
+                .frame(height: HomeStyle.footHeight)
                 .background(HomeStyle.plate)
                 .cornerRadius(12)
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(aboutOpen ? "Hide the links of the project" : "About this app")
+            if aboutOpen {
+                footerLink("chevron.left.forwardslash.chevron.right", "Source", AppLinks.source)
+                footerLink("person.crop.circle", "GitHub", AppLinks.author)
+                footerLink("doc.text", "License", AppLinks.license)
+            }
+            coffee
         }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 6)
+        .frame(maxWidth: 792)
+        .frame(maxWidth: .infinity)
     }
 
-    private func aboutTile(_ icon: String, _ title: String, _ detail: String, _ url: URL?) -> some View {
+    /// The coffee: a line of text while the links are folded away, only the cup beside them.
+    private var coffee: some View {
         Button {
-            if let url = url { UIApplication.shared.open(url) }
-        } label: {
-            VStack(spacing: 4) {
-                Image(systemName: icon)
-                    .font(.system(size: 18))
-                    .foregroundColor(AppColors.accent)
-                    .frame(height: 22)
-                Text(verbatim: title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundColor(.white)
-                    .lineLimit(1)
-                Text(verbatim: detail)
-                    .font(.caption2)
-                    .foregroundColor(Color(white: 0.65))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+            if let url = AppLinks.tip {
+                UIApplication.shared.open(url)
+            } else {
+                tipNote = true
             }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 10)
-            .padding(.horizontal, 4)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "cup.and.saucer.fill")
+                    .font(.system(size: 16))
+                    .foregroundColor(HomeStyle.gold)
+                if !aboutOpen {
+                    Text("Buy me a cup of coffee")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundColor(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    Spacer(minLength: 4)
+                    if AppLinks.tip == nil {
+                        Text("Soon")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundColor(Color(white: 0.75))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color(white: 0.22))
+                            .cornerRadius(6)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .frame(height: HomeStyle.footHeight)
+            .frame(maxWidth: aboutOpen ? nil : CGFloat.infinity, alignment: .leading)
             .background(HomeStyle.plate)
             .cornerRadius(12)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(Text(verbatim: title + ", " + detail))
+        .accessibilityLabel("Buy me a cup of coffee")
+    }
+
+    private func footerLink(_ icon: String, _ title: String, _ url: URL?) -> some View {
+        Button {
+            if let url = url { UIApplication.shared.open(url) }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 13))
+                    .foregroundColor(AppColors.accent)
+                Text(verbatim: title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+            }
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity)
+            .frame(height: HomeStyle.footHeight)
+            .background(HomeStyle.plate)
+            .cornerRadius(12)
+        }
+        .buttonStyle(.plain)
+        .transition(.move(edge: .leading).combined(with: .opacity))
+        .accessibilityLabel(Text(verbatim: title))
     }
 
     private func appeared() {
         let env = ProcessInfo.processInfo.environment
+        // TN5250_UITEST_ABOUT folds the links of the project out (pictures in CI).
+        if env["TN5250_UITEST_ABOUT"] != nil { aboutOpen = true }
         // TN5250_UITEST_EXPAND folds out the first connection (pictures in CI).
         if env["TN5250_UITEST_EXPAND"] != nil && expandedID == nil {
             expandedID = store.sortedConnections.first?.id
@@ -319,6 +354,46 @@ struct HomeView: View {
 enum HomeStyle {
     static let plate = Color(white: 0.10).opacity(0.86)
     static let wire = Color(white: 0.36)
+    /// The tools of a connection (SQL, IFS) and the cup of coffee.
+    static let gold = Color(red: 0.95, green: 0.76, blue: 0.30)
+    /// The height of the one line at the foot of the screen.
+    static let footHeight: CGFloat = 40
+}
+
+/// The small green arrow beside the information key at the foot of the home screen. While
+/// the links are folded away it beats mildly, to say there is something behind the key;
+/// while they are out it points back and stands still.
+struct FoldArrow: View {
+    let open: Bool
+
+    var body: some View {
+        if open {
+            Image(systemName: "chevron.left")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(AppColors.accent)
+        } else {
+            Beat()
+        }
+    }
+
+    private struct Beat: View {
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @State private var out = false
+
+        var body: some View {
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .bold))
+                .foregroundColor(AppColors.accent)
+                .scaleEffect(out ? 1.3 : 1)
+                .opacity(out ? 1 : 0.7)
+                .animation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true), value: out)
+                .onAppear {
+                    // A picture of a test run shows it at rest.
+                    if reduceMotion || Flair.testRun { return }
+                    DispatchQueue.main.async { out = true }
+                }
+        }
+    }
 }
 
 /// A frame of one thin line around a part of the home screen, its heading inside the top
@@ -361,8 +436,8 @@ struct WireFrame<Content: View>: View {
 }
 
 /// One saved connection as a card. The ring around it says how it stands. The key at its
-/// right end folds one row of actions out underneath: Connect, Change, Copy, Delete, SQL and
-/// IFS, each as wide as the others; the row slides sideways and springs back at its ends.
+/// right end folds one row of actions out underneath: Connect, Settings, Copy, SQL, IFS and
+/// Delete, each as wide as the others; the row slides sideways and springs back at its ends.
 /// On a narrow screen (iPhone) a tap on the card folds the row out too; on a wide one
 /// (iPad) a tap on the card connects.
 struct ConnectionCard: View {
@@ -378,6 +453,10 @@ struct ConnectionCard: View {
     let edit: () -> Void
     let duplicate: () -> Void
     let delete: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The actions have come in (they arrive one after the other when the row folds out).
+    @State private var arrived = false
 
     private var narrow: Bool { return sizeClass == .compact }
 
@@ -440,20 +519,27 @@ struct ConnectionCard: View {
         .background(HomeStyle.plate)
         .clipShape(shape)
         .overlay(shape.stroke(link.color, lineWidth: link == .idle ? 1 : 2))
+        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: expanded)
+        .onChange(of: expanded) { open in
+            if !open { arrived = false }
+        }
     }
 
     /// The actions in one row that slides sideways.
     private var strip: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: ConnectionCard.gap) {
-                tile("bolt.fill", "Connect", prominent: true, color: AppColors.accent, run: connect)
-                tile("pencil", "Change", color: AppColors.accent, run: edit)
-                tile("plus.square.on.square", "Copy", color: AppColors.accent, run: duplicate)
-                tile("trash", "Delete", color: .red, run: delete)
-                tile(ToolKind.sql.icon, "SQL", color: .white) { tool(.sql) }
-                tile(ToolKind.files.icon, "IFS", color: .white) { tool(.files) }
+                tile(0, "bolt.fill", "Connect", prominent: true, color: AppColors.accent, run: connect)
+                tile(1, "wrench.and.screwdriver", "Settings", color: AppColors.accent, run: edit)
+                tile(2, "plus.square.on.square", "Copy", color: AppColors.accent, run: duplicate)
+                tile(3, ToolKind.sql.icon, "SQL", color: HomeStyle.gold) { tool(.sql) }
+                tile(4, ToolKind.files.icon, "IFS", color: HomeStyle.gold) { tool(.files) }
+                tile(5, "trash", "Delete", color: .red, run: delete)
             }
             .padding(.horizontal, ConnectionCard.inset)
+        }
+        .onAppear {
+            arrived = true
         }
     }
 
@@ -499,8 +585,9 @@ struct ConnectionCard: View {
         }
     }
 
-    /// One action: an icon over its word.
-    private func tile(_ icon: String, _ title: String, prominent: Bool = false, color: Color,
+    /// One action: an icon over its word. It comes in from the right, a moment after the
+    /// one before it.
+    private func tile(_ index: Int, _ icon: String, _ title: String, prominent: Bool = false, color: Color,
                       run: @escaping () -> Void) -> some View {
         Button {
             Haptics.tap()
@@ -523,6 +610,9 @@ struct ConnectionCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: title))
+        .opacity(arrived ? 1 : 0)
+        .offset(x: arrived || reduceMotion ? 0 : 36)
+        .animation(.spring(response: 0.42, dampingFraction: 0.74).delay(Double(index) * 0.045), value: arrived)
     }
 }
 
@@ -895,7 +985,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Home screen background")
                 } footer: {
-                    Text("A blurred copy of the photo stands behind the home screen. iOS does not let an app see the wallpaper of the device, so the photo is picked here. Only the blurred copy is kept, on this device.")
+                    Text("A blurred copy of the photo stands behind the home screen; without one, a page of source code does. iOS does not let an app see the wallpaper of the device, so the photo is picked here. Only the blurred copy is kept, on this device.")
                 }
 
                 Section("About") {
