@@ -73,7 +73,10 @@ struct RootView: View {
     /// TN5250_AUTOCONNECT=host[:port][,host[:port]] opens a session per entry
     /// (as a 27x132 terminal with TN5250_UITEST_WIDE; TN5250_UITEST_SPLIT shows two of
     /// them side by side); TN5250_UITEST_DEMO=window opens the built-in enhanced screen;
-    /// TN5250_UITEST_TOOL=sql|history|text|grid|dump opens a tool with a sample (no host).
+    /// TN5250_UITEST_TOOL=sql|history|text|grid|dump|cl|doc opens a tool with a sample (no
+    /// host). TN5250_UITEST_DEMO takes several screens, split by a comma: one session each,
+    /// of the sample connections when the home screen is seeded. TN5250_UITEST_HOME then
+    /// shows the home screen in front of them; =lost adds a session whose connection failed.
     private func applyTestHooks() {
         if hooksApplied { return }
         hooksApplied = true
@@ -85,12 +88,27 @@ struct RootView: View {
         if env["TN5250_UITEST_KEYBOARD"] != nil {
             store.ownKeyboard = true
         }
-        if let kind = env["TN5250_UITEST_DEMO"] {
+        if let kinds = env["TN5250_UITEST_DEMO"] {
             store.onboarded = true
-            var profile = ConnectionProfile()
-            profile.name = "Demo"
-            profile.host = "demo"
-            sessions.openDemo(profile, kind: kind)
+            for (index, kind) in kinds.split(separator: ",").enumerated() {
+                var profile = ConnectionProfile()
+                profile.name = "Demo"
+                profile.host = "demo"
+                if index < store.connections.count { profile = store.connections[index] }
+                sessions.openDemo(profile, kind: String(kind))
+            }
+            if let home = env["TN5250_UITEST_HOME"] {
+                if home == "lost" && store.connections.count > 2 {
+                    // A session nothing answers: its connection fails at once.
+                    var gone = store.connections[2]
+                    gone.host = "127.0.0.1"
+                    gone.port = 9
+                    gone.savePassword = false
+                    sessions.open(gone, store: store)
+                }
+                sessions.activeID = sessions.sessions.first?.id
+                sessions.showingHome = true
+            }
         }
         if let sample = env["TN5250_UITEST_TOOL"], !sample.isEmpty {
             store.onboarded = true

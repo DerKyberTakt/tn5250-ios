@@ -106,6 +106,8 @@ struct ToolHost: View {
         case .files:
             if target.sample.isEmpty {
                 FilesView(target: target)
+            } else if target.sample == "doc" {
+                DocumentViewer(document: Documents.sample())
             } else {
                 FileViewer(name: ToolHost.sampleNames[target.sample] ?? "ORDCHK.rpgle",
                            source: FileSource.sample(target.sample))
@@ -1400,6 +1402,8 @@ struct FilesView: View {
     @StateObject private var model: FilesModel
     @Environment(\.dismiss) private var dismiss
     @State private var viewing: FileEntry?
+    /// A file that was brought over to be shown as a document (a PDF, a Word document, a photo).
+    @State private var document: LocalDocument?
     @State private var shared: SharedFile?
     @State private var importing = false
     @State private var naming = false
@@ -1493,6 +1497,11 @@ struct FilesView: View {
                     .preferredColorScheme(.dark)
                     .tint(AppColors.accent)
             })
+            .fullScreenCover(item: $document) { file in
+                DocumentViewer(document: file)
+                    .preferredColorScheme(.dark)
+                    .tint(AppColors.accent)
+            }
             .sheet(item: $shared) { file in
                 ActivityView(items: [file.url])
             }
@@ -1538,10 +1547,22 @@ struct FilesView: View {
         return Binding(get: { deleting != nil }, set: { shown in if !shown { deleting = nil } })
     }
 
+    /// Brings a file to this device and shows it as a document.
+    private func show(_ entry: FileEntry) {
+        model.download(entry) { url in
+            if let url = url { document = LocalDocument(name: entry.name, url: url) }
+        }
+    }
+
+    private func icon(_ entry: FileEntry) -> String {
+        if entry.dir { return "folder.fill" }
+        return Documents.shows(entry.name) ? "doc.richtext" : "doc.text"
+    }
+
     private func row(_ entry: FileEntry) -> some View {
         HStack(spacing: 12) {
             HStack(spacing: 12) {
-                Image(systemName: entry.dir ? "folder.fill" : "doc.text")
+                Image(systemName: icon(entry))
                     .foregroundColor(entry.dir ? AppColors.accent : .secondary)
                     .frame(width: 26)
                 VStack(alignment: .leading, spacing: 2) {
@@ -1561,12 +1582,27 @@ struct FilesView: View {
             .onTapGesture {
                 if entry.dir {
                     model.open(model.child(entry.name))
+                } else if Documents.shows(entry.name) {
+                    show(entry)
                 } else {
                     viewing = entry
                 }
             }
             Menu {
                 if !entry.dir {
+                    if Documents.shows(entry.name) {
+                        Button {
+                            viewing = entry
+                        } label: {
+                            Label("Open as text or bytes", systemImage: "doc.plaintext")
+                        }
+                    } else {
+                        Button {
+                            show(entry)
+                        } label: {
+                            Label("Open as a document", systemImage: "doc.richtext")
+                        }
+                    }
                     Button {
                         model.download(entry) { url in
                             if let url = url { shared = SharedFile(url: url) }

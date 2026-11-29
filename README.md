@@ -59,8 +59,11 @@ Free, without ads, accounts or telemetry.
   day, week and month.
 - Files: browse the integrated file system; read any text file and change it in place
   (in its own code page and line ends), source in the colours of its language, delimited
-  text and Excel sheets as a grid, a byte dump for what is not text; download, upload,
-  rename, delete.
+  text and Excel sheets as a grid, a byte dump for what is not text; PDFs, Word documents
+  and pictures open as documents; download, upload, rename, delete.
+- A home screen that shows where you are: a ring around a connection with an open
+  session, and the open sessions as a deck of cards, each with the screen it stands on.
+  A photo of your own can stand blurred behind it.
 - Themes (Classic, Midnight, Amber, Paper, or your own colours), cursor styles.
 
 ## What it does not do yet

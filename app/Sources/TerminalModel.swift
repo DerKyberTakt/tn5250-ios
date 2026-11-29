@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import Mobile
 import UIKit
@@ -306,6 +307,22 @@ final class SessionManager: ObservableObject {
         return sessions.first { $0.id == activeID } ?? sessions.first
     }
 
+    /// One watch per session: whoever shows the sessions as a whole (the rings and the
+    /// count of the home screen) hears when one connects or loses its connection.
+    private var watches: [UUID: AnyCancellable] = [:]
+
+    private func watch(_ model: TerminalModel) {
+        let connected = model.$status.map { $0.connected }.removeDuplicates()
+        let busy = model.$connecting.removeDuplicates()
+        let waiting = model.$waitingForOwner.removeDuplicates()
+        watches[model.id] = connected.combineLatest(busy, waiting)
+            .dropFirst()
+            .sink { [weak self] _ in
+                // The new value is in place with the next turn of the main loop.
+                DispatchQueue.main.async { self?.objectWillChange.send() }
+            }
+    }
+
     /// The session beside the one in front, when two are shown.
     var beside: TerminalModel? {
         guard let id = splitID, let front = active, id != front.id else { return nil }
@@ -413,6 +430,7 @@ final class SessionManager: ObservableObject {
     func open(_ profile: ConnectionProfile, store: AppStore) {
         let model = TerminalModel(profile: profile, letter: nextLetter())
         model.deviceOrdinal = sessions.filter { $0.profile.id == profile.id }.count
+        watch(model)
         sessions.append(model)
         activeID = model.id
         showingHome = false
@@ -423,6 +441,7 @@ final class SessionManager: ObservableObject {
     /// Opens a session on the built-in demo screen.
     func openDemo(_ profile: ConnectionProfile, kind: String) {
         let model = TerminalModel(profile: profile, letter: nextLetter())
+        watch(model)
         sessions.append(model)
         activeID = model.id
         showingHome = false
@@ -480,6 +499,7 @@ final class SessionManager: ObservableObject {
     func close(_ model: TerminalModel) {
         model.disconnect()
         let wasFront = active?.id == model.id
+        watches[model.id] = nil
         sessions.removeAll { $0.id == model.id }
         if splitID == model.id {
             splitID = nil

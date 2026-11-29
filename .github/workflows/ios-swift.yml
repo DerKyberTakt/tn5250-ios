@@ -109,6 +109,7 @@ jobs:
             shot 5b-keys 4 SIMCTL_CHILD_TN5250_UITEST_STEP=6
             shot 6-done 4 SIMCTL_CHILD_TN5250_UITEST_STEP=5
             shot 7-home 4 SIMCTL_CHILD_TN5250_UITEST_SEED=1
+            shot 7c-home-deck 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu,source,window SIMCTL_CHILD_TN5250_UITEST_HOME=lost SIMCTL_CHILD_TN5250_UITEST_BACKDROP=1 SIMCTL_CHILD_TN5250_UITEST_EXPAND=1
             shot 8-editor 5 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_EDITOR=1
             shot 9-session 16 SIMCTL_CHILD_TN5250_AUTOCONNECT=pub400.com:23,pub400.com:23
             shot 10-hotspots 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu
@@ -123,6 +124,7 @@ jobs:
             shot 17b-file-cl 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=cl
             shot 18-file-grid 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=grid
             shot 19-file-dump 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=dump
+            shot 20-file-doc 7 SIMCTL_CHILD_TN5250_UITEST_TOOL=doc
             finish
           fi
           if device iphone 'iPhone 1[5-9]( Pro)? \('; then
@@ -132,6 +134,8 @@ jobs:
             shot 5b-keys 4 SIMCTL_CHILD_TN5250_UITEST_STEP=6
             shot 7-home 4 SIMCTL_CHILD_TN5250_UITEST_SEED=1
             shot 7b-home-open 4 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_EXPAND=1
+            shot 7c-home-deck 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu,source,window SIMCTL_CHILD_TN5250_UITEST_HOME=lost
+            shot 7d-home-photo 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu,source SIMCTL_CHILD_TN5250_UITEST_HOME=1 SIMCTL_CHILD_TN5250_UITEST_BACKDROP=1 SIMCTL_CHILD_TN5250_UITEST_EXPAND=1
             shot 8-editor 5 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_EDITOR=1
             shot 12-keyboard 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_KEYBOARD=1
             shot 9-session-wide 16 SIMCTL_CHILD_TN5250_AUTOCONNECT=pub400.com:23 SIMCTL_CHILD_TN5250_UITEST_WIDE=1
@@ -142,6 +146,7 @@ jobs:
             shot 17-file-text 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=text
             shot 17b-file-cl 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=cl
             shot 18-file-grid 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=grid
+            shot 20-file-doc 7 SIMCTL_CHILD_TN5250_UITEST_TOOL=doc
             finish
           fi
           ls -la shots

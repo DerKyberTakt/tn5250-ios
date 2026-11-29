@@ -8,142 +8,159 @@ struct EditorTarget: Identifiable {
     var isNew: Bool
 }
 
-/// The home screen: open sessions, the saved connections, and the way to add one. The
-/// connection editor is the next face of a box: it rolls up over the home screen and back.
+/// Where the project lives. The tip jar has no address yet: its row says so.
+enum AppLinks {
+    static let source = URL(string: "https://github.com/DerKyberTakt/tn5250-ios")
+    static let author = URL(string: "https://github.com/DerKyberTakt")
+    static let license = URL(string: "https://github.com/DerKyberTakt/tn5250-ios/blob/swift/LICENSE")
+    static let tip: URL? = nil
+}
+
+/// The home screen. On top the saved connections in a frame that grows with them: a ring
+/// around a connection says a session of it is open (green), connecting (yellow) or has lost
+/// its connection (red). Below them the project. The open sessions lie at the bottom as a
+/// deck of cards, each showing the screen its session stands on.
 struct HomeView: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var sessions: SessionManager
-    @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var editor: EditorTarget?
-    /// The roll between the home screen (0) and the connection editor (1).
-    @State private var roll: CGFloat = 0
-    /// The height of the screen the faces of the box have.
-    @State private var height: CGFloat = 0
     @State private var deleting: ConnectionProfile?
     @State private var showSettings = false
     @State private var showQuickScan = false
-    /// The connection whose actions are folded out (narrow screens).
+    @State private var tipNote = false
+    /// The connection whose actions are folded out.
     @State private var expandedID: UUID?
-    /// The rows came in (they spring in once per start of the app).
-    @State private var entered = Flair.homeShown
-    /// The title; it types itself once per start of the app.
-    @State private var title = "TN5250"
-
-    private static let rollSeconds = 0.45
-
-    private var narrow: Bool { return sizeClass == .compact }
-
-    private var faceHeight: CGFloat {
-        return height > 0 ? height : UIScreen.main.bounds.height
-    }
-
-    private var rollAnimation: Animation {
-        return reduceMotion ? Animation.easeInOut(duration: 0.2) : Animation.easeInOut(duration: HomeView.rollSeconds)
-    }
 
     var body: some View {
-        ZStack {
-            home
-                .modifier(RollFace(progress: roll, height: faceHeight, role: narrow ? .outgoing : .backdrop, flat: reduceMotion))
-                .allowsHitTesting(editor == nil)
-                .accessibilityHidden(editor != nil)
-            if let target = editor {
-                editorFace(target)
-            }
-        }
-        .background(
+        NavigationStack {
             GeometryReader { geo in
-                Color.clear.preference(key: FlairHeightKey.self, value: geo.size.height)
+                layout(geo.size)
             }
-        )
-        .background(Color.black.ignoresSafeArea())
-        .onPreferenceChange(FlairHeightKey.self) { value in
-            height = value
+            .background(BackdropView())
+            .navigationTitle("TN5250")
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        showSettings = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                    }
+                    .accessibilityLabel("Settings")
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        showQuickScan = true
+                    } label: {
+                        Image(systemName: "barcode.viewfinder")
+                    }
+                    .accessibilityLabel("Quick scan")
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button {
+                        editor = EditorTarget(profile: store.blankProfile(), isNew: true)
+                    } label: {
+                        Image(systemName: "plus")
+                    }
+                    .accessibilityLabel("New connection")
+                }
+            }
+            .sheet(item: $editor) { target in
+                ConnectionEditor(profile: target.profile, isNew: target.isNew)
+                    .environmentObject(store)
+                    .environmentObject(sessions)
+            }
+            .sheet(isPresented: $showQuickScan) {
+                QuickScanSheet()
+                    .environmentObject(store)
+                    .environmentObject(sessions)
+            }
+            .sheet(isPresented: $showSettings) {
+                SettingsView()
+                    .environmentObject(store)
+            }
+            .confirmationDialog("Delete this connection?", isPresented: deletingShown, titleVisibility: .visible) {
+                Button("Delete", role: .destructive) {
+                    if let profile = deleting { store.remove(profile) }
+                    deleting = nil
+                }
+                Button("Cancel", role: .cancel) { deleting = nil }
+            } message: {
+                Text(verbatim: (deleting?.title ?? "") + " and its saved password are removed from this device.")
+            }
+            .alert("The tip jar is not open yet", isPresented: $tipNote) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Thank you for the thought. The app is free and stays free.")
+            }
         }
         .onAppear(perform: appeared)
     }
 
-    private var home: some View {
-        NavigationStack {
-            list
-                .navigationTitle(Text(verbatim: title))
-                .toolbar {
-                    ToolbarItem(placement: .navigationBarLeading) {
-                        Button {
-                            showSettings = true
-                        } label: {
-                            Image(systemName: "gearshape")
-                        }
-                        .accessibilityLabel("Settings")
-                    }
-                    ToolbarItem(placement: .navigationBarTrailing) {
-                        Button {
-                            showQuickScan = true
-                        } label: {
-                            Image(systemName: "barcode.viewfinder")
-                        }
-                        .accessibilityLabel("Quick scan")
-                    }
-                    ToolbarItem(placement: .navigationBarTrailing) {
-                        Button {
-                            openEditor(EditorTarget(profile: store.blankProfile(), isNew: true))
-                        } label: {
-                            Image(systemName: "plus")
-                        }
-                        .accessibilityLabel("New connection")
-                    }
-                }
-                .sheet(isPresented: $showQuickScan) {
-                    QuickScanSheet()
-                        .environmentObject(store)
-                        .environmentObject(sessions)
-                }
-                .sheet(isPresented: $showSettings) {
-                    SettingsView()
-                        .environmentObject(store)
-                }
-                .confirmationDialog("Delete this connection?", isPresented: deletingShown, titleVisibility: .visible) {
-                    Button("Delete", role: .destructive) {
-                        if let profile = deleting { store.remove(profile) }
-                        deleting = nil
-                    }
-                    Button("Cancel", role: .cancel) { deleting = nil }
-                } message: {
-                    Text(verbatim: (deleting?.title ?? "") + " and its saved password are removed from this device.")
-                }
+    // MARK: layout
+
+    /// The connections above the deck of open sessions; on a phone that lies on its side,
+    /// beside it. Without an open session the connections have the whole screen.
+    @ViewBuilder private func layout(_ size: CGSize) -> some View {
+        if sessions.sessions.isEmpty {
+            scroll(width: size.width)
+        } else if size.width > size.height && size.height < 520 {
+            let panel = (size.width * 0.46).rounded()
+            HStack(spacing: 0) {
+                scroll(width: size.width - panel)
+                deck(width: panel, height: size.height)
+                    .frame(width: panel)
+            }
+        } else {
+            let height = min(max(size.height * 0.37, 236), 380)
+            VStack(spacing: 0) {
+                scroll(width: size.width)
+                deck(width: size.width, height: height)
+            }
         }
     }
 
-    private var list: some View {
-        List {
-            if !sessions.sessions.isEmpty {
-                Section("Open sessions") {
-                    ForEach(sessions.sessions) { model in
-                        OpenSessionRow(model: model)
-                    }
-                }
+    /// The part that scrolls: the connections and the project.
+    private func scroll(width: CGFloat) -> some View {
+        // A wide screen keeps the frames at a width that reads well.
+        let inner = min(width - 32, 760)
+        return ScrollView {
+            VStack(spacing: 16) {
+                connections(width: inner)
+                about
             }
+            .frame(width: max(inner, 200))
+            .padding(.top, 8)
+            .padding(.bottom, 20)
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func connections(width: CGFloat) -> some View {
+        return WireFrame("Connections", note: activeNote) {
             if store.connections.isEmpty {
-                Section {
-                    emptyState
-                }
+                emptyState
             } else {
-                Section("Connections") {
-                    ForEach(Array(store.sortedConnections.enumerated()), id: \.element.id) { item in
-                        row(item.element)
-                            .modifier(StaggerIn(index: item.offset, shown: entered))
-                    }
+                ForEach(store.sortedConnections) { profile in
+                    card(profile, width: width - 24)
                 }
             }
         }
+        .animation(.spring(response: 0.35, dampingFraction: 0.86), value: store.connections.count)
     }
 
-    private func row(_ profile: ConnectionProfile) -> some View {
-        return ConnectionRow(
+    /// "2 active sessions" beside the heading; nothing while no session is connected.
+    private var activeNote: String {
+        let active = sessions.sessions.filter { $0.status.connected }.count
+        if active == 0 { return "" }
+        return active == 1 ? "1 active session" : "\(active) active sessions"
+    }
+
+    private func card(_ profile: ConnectionProfile, width: CGFloat) -> some View {
+        return ConnectionCard(
             profile: profile,
+            link: link(of: profile),
             expanded: expandedID == profile.id,
-            open: isOpen(profile),
+            stripWidth: width,
             toggle: {
                 withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
                     expandedID = expandedID == profile.id ? nil : profile.id
@@ -151,56 +168,115 @@ struct HomeView: View {
             },
             connect: { sessions.open(profile, store: store) },
             tool: { kind in sessions.openTool(kind, profile: profile, store: store) },
-            edit: { openEditor(EditorTarget(profile: profile, isNew: false)) },
+            edit: { editor = EditorTarget(profile: profile, isNew: false) },
             duplicate: { store.duplicate(profile) },
             delete: { deleting = profile }
         )
     }
 
-    /// A session of this connection is open: its row shows a pulsing dot.
-    private func isOpen(_ profile: ConnectionProfile) -> Bool {
-        return sessions.sessions.contains { model in model.profile.id == profile.id }
+    /// How a connection stands: the best of its sessions decides.
+    private func link(of profile: ConnectionProfile) -> LinkState {
+        let own = sessions.sessions.filter { $0.profile.id == profile.id }.map { LinkState.of($0) }
+        if own.isEmpty { return .idle }
+        if own.contains(.connected) { return .connected }
+        if own.contains(.connecting) { return .connecting }
+        return .lost
     }
 
-    /// The editor as the face that rolls up: the whole screen on a narrow one, a card in
-    /// the middle of a wide one.
-    private func editorFace(_ target: EditorTarget) -> some View {
-        return ConnectionEditor(profile: target.profile, isNew: target.isNew, onClose: closeEditor)
-            .id(target.id)
-            .frame(maxWidth: narrow ? .infinity : 640, maxHeight: narrow ? .infinity : 780)
-            .mask(RoundedRectangle(cornerRadius: narrow ? 0 : 16).ignoresSafeArea())
-            // On a wide screen the card needs an edge: it is dark on a dimmed dark home.
-            .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color(white: 0.30), lineWidth: narrow ? 0 : 1))
-            .padding(narrow ? 0 : 20)
-            .modifier(RollFace(progress: roll, height: faceHeight, role: .incoming, flat: reduceMotion))
+    /// The open sessions as a deck, in a frame at the bottom (or the side) of the screen.
+    private func deck(width: CGFloat, height: CGFloat) -> some View {
+        // What the frame takes of the height: its heading, its padding, the dots under the deck.
+        let room = height - 96 - SessionCard.barHeight
+        let card = max(150, min(width - 110, 440, room * ScreenPainter.aspect))
+        return WireFrame("Open sessions") {
+            SessionDeck(cardWidth: card.rounded())
+                .clipped()
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+        .frame(maxWidth: 792)
+        .frame(maxWidth: .infinity)
     }
 
-    /// Rolls the editor up over the home screen.
-    private func openEditor(_ target: EditorTarget) {
-        if editor != nil { return }
-        Haptics.tap()
-        roll = 0
-        editor = target
-        // The face stands at the far side of the box first; the roll starts with the next frame.
-        DispatchQueue.main.async {
-            withAnimation(rollAnimation) {
-                roll = 1
+    /// The project: where the source is, who wrote it, its license, and a cup of coffee.
+    private var about: some View {
+        WireFrame("About") {
+            HStack(spacing: 8) {
+                aboutTile("chevron.left.forwardslash.chevron.right", "Source", "The repository", AppLinks.source)
+                aboutTile("person.crop.circle", "GitHub", "DerKyberTakt", AppLinks.author)
+                aboutTile("doc.text", "License", "AGPL-3.0", AppLinks.license)
             }
+            Button {
+                if let url = AppLinks.tip {
+                    UIApplication.shared.open(url)
+                } else {
+                    tipNote = true
+                }
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "cup.and.saucer.fill")
+                        .font(.system(size: 20))
+                        .foregroundColor(Color(red: 0.93, green: 0.70, blue: 0.38))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Buy me a cup of coffee")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundColor(.white)
+                        Text("If the app saves you time and you want to say thanks.")
+                            .font(.caption)
+                            .foregroundColor(Color(white: 0.7))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 4)
+                    if AppLinks.tip == nil {
+                        Text("Soon")
+                            .font(.caption.weight(.semibold))
+                            .foregroundColor(Color(white: 0.75))
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color(white: 0.22))
+                            .cornerRadius(6)
+                    } else {
+                        Image(systemName: "arrow.up.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundColor(Color(white: 0.6))
+                    }
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(HomeStyle.plate)
+                .cornerRadius(12)
+            }
+            .buttonStyle(.plain)
         }
     }
 
-    /// Rolls the home screen back; the editor goes when the roll is over.
-    private func closeEditor() {
-        guard let closing = editor?.id else { return }
-        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-        withAnimation(rollAnimation) {
-            roll = 0
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + HomeView.rollSeconds + 0.05) {
-            if editor?.id == closing {
-                editor = nil
+    private func aboutTile(_ icon: String, _ title: String, _ detail: String, _ url: URL?) -> some View {
+        Button {
+            if let url = url { UIApplication.shared.open(url) }
+        } label: {
+            VStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 18))
+                    .foregroundColor(AppColors.accent)
+                    .frame(height: 22)
+                Text(verbatim: title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.white)
+                    .lineLimit(1)
+                Text(verbatim: detail)
+                    .font(.caption2)
+                    .foregroundColor(Color(white: 0.65))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
             }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 10)
+            .padding(.horizontal, 4)
+            .background(HomeStyle.plate)
+            .cornerRadius(12)
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: title + ", " + detail))
     }
 
     private func appeared() {
@@ -211,33 +287,7 @@ struct HomeView: View {
         }
         // TN5250_UITEST_EDITOR opens the New connection editor (pictures in CI).
         if env["TN5250_UITEST_EDITOR"] != nil && editor == nil {
-            openEditor(EditorTarget(profile: store.blankProfile(), isNew: true))
-        }
-        if !entered {
-            Flair.homeShown = true
-            if reduceMotion {
-                entered = true
-            } else {
-                DispatchQueue.main.async { entered = true }
-            }
-        }
-        if !Flair.titleTyped {
-            Flair.titleTyped = true
-            if !reduceMotion && !Flair.testRun {
-                typeTitle()
-            }
-        }
-    }
-
-    /// The title types itself behind a block cursor, once, and then stands still.
-    private func typeTitle() {
-        let full = "TN5250"
-        title = Flair.block
-        Flair.typeOut(full, every: 0.08, after: 0.25) { part in
-            title = part + Flair.block
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25 + 0.08 * Double(full.count) + 0.7) {
-            title = full
+            editor = EditorTarget(profile: store.blankProfile(), isNew: true)
         }
     }
 
@@ -256,7 +306,7 @@ struct HomeView: View {
                 .font(.subheadline)
                 .foregroundColor(.secondary)
             Button("Add a connection") {
-                openEditor(EditorTarget(profile: store.blankProfile(), isNew: true))
+                editor = EditorTarget(profile: store.blankProfile(), isNew: true)
             }
             .buttonStyle(.borderedProminent)
         }
@@ -265,16 +315,63 @@ struct HomeView: View {
     }
 }
 
-/// One saved connection in the list. On a wide screen (iPad) a tap connects and Change,
-/// Copy and Delete are buttons on the row. On a narrow screen (iPhone) the row shows only
-/// the connection; a tap folds its actions out underneath: Connect, Change, Copy, Delete.
-struct ConnectionRow: View {
+/// The surfaces of the home screen: they let a little of the photo behind them through.
+enum HomeStyle {
+    static let plate = Color(white: 0.10).opacity(0.86)
+    static let wire = Color(white: 0.36)
+}
+
+/// A frame of one thin line around a part of the home screen, its heading inside the top
+/// left corner. It is as high as what stands in it.
+struct WireFrame<Content: View>: View {
+    let title: String
+    let note: String
+    let content: Content
+
+    init(_ title: String, note: String = "", @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.note = note
+        self.content = content()
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text(verbatim: title.uppercased())
+                    .foregroundColor(Color(white: 0.78))
+                if !note.isEmpty {
+                    Text(verbatim: "-")
+                        .foregroundColor(Color(white: 0.5))
+                    Text(verbatim: note)
+                        .foregroundColor(AppColors.accent)
+                }
+                Spacer(minLength: 0)
+            }
+            .font(.system(size: 12, weight: .semibold, design: .monospaced))
+            .lineLimit(1)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            content
+        }
+        .padding(12)
+        .background(shape.fill(Color.black.opacity(0.30)))
+        .overlay(shape.stroke(HomeStyle.wire, lineWidth: 1))
+    }
+}
+
+/// One saved connection as a card. The ring around it says how it stands. The key at its
+/// right end folds one row of actions out underneath: Connect, Change, Copy, Delete, SQL and
+/// IFS, each as wide as the others; the row slides sideways and springs back at its ends.
+/// On a narrow screen (iPhone) a tap on the card folds the row out too; on a wide one
+/// (iPad) a tap on the card connects.
+struct ConnectionCard: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let profile: ConnectionProfile
+    let link: LinkState
     let expanded: Bool
-    /// A session of this connection is open: the badge shows a pulsing dot.
-    var open = false
+    /// The width the row of actions has.
+    let stripWidth: CGFloat
     let toggle: () -> Void
     let connect: () -> Void
     let tool: (ToolKind) -> Void
@@ -282,66 +379,81 @@ struct ConnectionRow: View {
     let duplicate: () -> Void
     let delete: () -> Void
 
-    /// The row gives a little under a tap and springs back.
-    @State private var pressScale: CGFloat = 1
-
     private var narrow: Bool { return sizeClass == .compact }
 
-    /// A tap on the row: a light tap back, the spring, and what the tap is for.
-    private func press(_ run: () -> Void) {
-        Haptics.tap()
-        if !reduceMotion {
-            Flair.pop(to: 0.96) { value in pressScale = value }
-        }
-        run()
+    private static let gap: CGFloat = 8
+    private static let inset: CGFloat = 12
+
+    /// Six actions fit a wide card. A narrow one shows four and the edge of the fifth, so
+    /// that the row is seen to go on.
+    private var tileWidth: CGFloat {
+        let room = stripWidth - 2 * ConnectionCard.inset
+        let all = (room - 5 * ConnectionCard.gap) / 6
+        if all >= 84 { return all.rounded(.down) }
+        return max(62, ((stripWidth - ConnectionCard.inset - 4 * ConnectionCard.gap - 26) / 4).rounded(.down))
     }
 
     var body: some View {
-        if narrow {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    summary
-                    Image(systemName: "chevron.down")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundColor(Color(white: 0.45))
-                        .rotationEffect(.degrees(expanded ? 180 : 0))
-                }
-                .scaleEffect(pressScale)
-                .contentShape(Rectangle())
-                .onTapGesture { press(toggle) }
-                .accessibilityAddTraits(.isButton)
-                .accessibilityLabel(Text(verbatim: profile.title))
-                if expanded {
-                    HStack(spacing: 8) {
-                        action("bolt.fill", "Connect", prominent: true, color: AppColors.accent, run: connect)
-                        action("pencil", "Change", color: AppColors.accent, run: edit)
-                        action("plus.square.on.square", "Copy", color: AppColors.accent, run: duplicate)
-                        action("trash", "Delete", color: .red, run: delete)
-                    }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                    HStack(spacing: 8) {
-                        action(ToolKind.sql.icon, "SQL scripts", color: .white) { tool(.sql) }
-                        action(ToolKind.files.icon, "Files (IFS)", color: .white) { tool(.files) }
-                    }
-                    .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-            }
-            .padding(.vertical, 4)
-        } else {
-            HStack(spacing: 10) {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return VStack(spacing: 0) {
+            HStack(spacing: 4) {
                 summary
-                    .scaleEffect(pressScale)
                     .contentShape(Rectangle())
-                    .onTapGesture { press(connect) }
+                    .onTapGesture {
+                        Haptics.tap()
+                        if narrow {
+                            toggle()
+                        } else {
+                            connect()
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isButton)
-                    .accessibilityLabel(Text(verbatim: "Connect to " + profile.title))
-                rowButton(ToolKind.sql.icon, label: ToolKind.sql.title, color: .white) { tool(.sql) }
-                rowButton(ToolKind.files.icon, label: ToolKind.files.title, color: .white) { tool(.files) }
-                rowButton("pencil", label: "Change", color: AppColors.accent, action: edit)
-                rowButton("plus.square.on.square", label: "Copy", color: AppColors.accent, action: duplicate)
-                rowButton("trash", label: "Delete", color: .red, action: delete)
+                    .accessibilityLabel(Text(verbatim: (narrow ? "" : "Connect to ") + profile.title
+                                             + (link == .idle ? "" : ", " + link.word)))
+                Button {
+                    Haptics.tap()
+                    toggle()
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 14, weight: .semibold))
+                        .rotationEffect(.degrees(expanded ? 180 : 0))
+                        .frame(width: 36, height: 36)
+                        .background(Color(white: expanded ? 0.30 : 0.18))
+                        .foregroundColor(Color(white: expanded ? 1 : 0.7))
+                        .cornerRadius(9)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(expanded ? "Hide the actions" : "Show the actions")
             }
-            .padding(.vertical, 4)
+            .padding(.leading, 12)
+            .padding(.trailing, 6)
+            .padding(.vertical, 8)
+            if expanded {
+                strip
+                    .padding(.bottom, 12)
+                    .transition(.opacity)
+            }
+        }
+        .background(HomeStyle.plate)
+        .clipShape(shape)
+        .overlay(shape.stroke(link.color, lineWidth: link == .idle ? 1 : 2))
+    }
+
+    /// The actions in one row that slides sideways.
+    private var strip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: ConnectionCard.gap) {
+                tile("bolt.fill", "Connect", prominent: true, color: AppColors.accent, run: connect)
+                tile("pencil", "Change", color: AppColors.accent, run: edit)
+                tile("plus.square.on.square", "Copy", color: AppColors.accent, run: duplicate)
+                tile("trash", "Delete", color: .red, run: delete)
+                tile(ToolKind.sql.icon, "SQL", color: .white) { tool(.sql) }
+                tile(ToolKind.files.icon, "IFS", color: .white) { tool(.files) }
+            }
+            .padding(.horizontal, ConnectionCard.inset)
         }
     }
 
@@ -359,118 +471,58 @@ struct ConnectionRow: View {
                     .foregroundColor(Color(uiColor: palette.color(0)))
             }
             .frame(width: 44, height: 44)
-            .overlay(alignment: .topTrailing) {
-                if open {
-                    PulseDot(color: .green)
-                        .offset(x: 3, y: -3)
-                }
-            }
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
                     Text(verbatim: profile.title)
                         .font(.headline)
-                        .foregroundColor(.primary)
+                        .foregroundColor(.white)
                         .lineLimit(1)
                     if profile.tls {
                         Image(systemName: "lock.fill")
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(white: 0.65))
                             .accessibilityLabel("Encrypted")
                     }
                     if profile.savePassword {
                         Image(systemName: "key.fill")
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color(white: 0.65))
                             .accessibilityLabel("Bypass sign-on")
                     }
                 }
                 Text(verbatim: profile.subtitle)
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color(white: 0.65))
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
         }
     }
 
-    /// One of the folded-out actions: an icon over its word.
-    private func action(_ icon: String, _ title: String, prominent: Bool = false, color: Color,
-                        run: @escaping () -> Void) -> some View {
-        Button(action: run) {
+    /// One action: an icon over its word.
+    private func tile(_ icon: String, _ title: String, prominent: Bool = false, color: Color,
+                      run: @escaping () -> Void) -> some View {
+        Button {
+            Haptics.tap()
+            run()
+        } label: {
             VStack(spacing: 4) {
                 Image(systemName: icon)
                     .font(.system(size: 17))
+                    .frame(height: 20)
                 Text(verbatim: title)
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
             }
-            .frame(maxWidth: .infinity)
+            .frame(width: tileWidth)
             .padding(.vertical, 9)
             .background(prominent ? color : Color(white: 0.2))
             .foregroundColor(prominent ? .black : color)
             .cornerRadius(10)
         }
-        .buttonStyle(.borderless)
-    }
-
-    private func rowButton(_ icon: String, label: String, color: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 17))
-                .frame(width: 38, height: 38)
-                .background(Color(white: 0.2))
-                .foregroundColor(color)
-                .cornerRadius(9)
-        }
-        .buttonStyle(.borderless)
-        .accessibilityLabel(label)
-    }
-}
-
-/// One open session in the list; a tap goes back to it.
-struct OpenSessionRow: View {
-    @EnvironmentObject var sessions: SessionManager
-    @ObservedObject var model: TerminalModel
-
-    private var state: String {
-        if model.connecting || model.waitingForOwner { return "Connecting" }
-        if model.status.connected { return model.status.device.isEmpty ? "Connected" : model.status.device }
-        return "Disconnected"
-    }
-
-    private var dot: Color {
-        if model.connecting || model.waitingForOwner { return .yellow }
-        return model.status.connected ? .green : .red
-    }
-
-    var body: some View {
-        Button {
-            sessions.select(model)
-        } label: {
-            HStack(spacing: 10) {
-                PulseDot(color: dot, pulsing: model.status.connected && !model.connecting && !model.waitingForOwner)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(verbatim: model.letter + "  " + model.title)
-                        .foregroundColor(.primary)
-                    Text(verbatim: model.profile.host)
-                        .font(.caption)
-                        .foregroundColor(.secondary)
-                }
-                Spacer()
-                Text(verbatim: state)
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-            }
-        }
-        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            Button {
-                sessions.close(model)
-            } label: {
-                Label("Close", systemImage: "xmark")
-            }
-            .tint(.red)
-        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: title))
     }
 }
 
@@ -838,8 +890,26 @@ struct SettingsView: View {
                     Text("A compact English (US) keyboard with a number row and arrow keys, and nothing between a key and the screen: no autocorrect, no suggestions. Off: the keyboard of iOS, in your language.")
                 }
 
+                Section {
+                    BackdropFields()
+                } header: {
+                    Text("Home screen background")
+                } footer: {
+                    Text("A blurred copy of the photo stands behind the home screen. iOS does not let an app see the wallpaper of the device, so the photo is picked here. Only the blurred copy is kept, on this device.")
+                }
+
                 Section("About") {
                     LabeledContent("Version", value: version)
+                    if let url = AppLinks.source {
+                        Link(destination: url) {
+                            Label("Source code on GitHub", systemImage: "chevron.left.forwardslash.chevron.right")
+                        }
+                    }
+                    if let url = AppLinks.license {
+                        Link(destination: url) {
+                            Label("License: AGPL-3.0", systemImage: "doc.text")
+                        }
+                    }
                     Button("Show the welcome setup again") {
                         store.onboarded = false
                         dismiss()

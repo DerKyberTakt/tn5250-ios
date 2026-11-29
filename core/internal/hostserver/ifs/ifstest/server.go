@@ -59,6 +59,8 @@ const (
 	cpCCSIDs     uint16 = 0x000A
 	rcNoMoreFile uint16 = 0x12
 	rcNoMoreData uint16 = 0x16
+	// rcSyntax is "data stream syntax error": a request the host cannot take apart.
+	rcSyntax uint16 = 0x11
 )
 
 func utf16Name(s string) []byte {
@@ -268,6 +270,13 @@ func (f *Server) answer(req *hs.Frame, clientSeed *[]byte) []*hs.Frame {
 		}
 		return []*hs.Frame{first, second}
 	case reqWrite:
+		// Write request (JTOpen IFSWriteReq): handle at 22, base offset at 26, relative offset
+		// at 30, data flags at 34, CCSID at 36 (template 18). From datastream level 16 the
+		// template is 34 with the 64-bit base at 38 and relative offset at 46, and "old fields
+		// must be zero": the host answers 17 (data stream syntax error) when they are not.
+		if req.TemplateLen != 34 || b.U32(26) != 0 || b.U32(30) != 0 || b.U64(38) != 0 {
+			return []*hs.Frame{rc(req, rcSyntax)}
+		}
 		name := f.Handles[b.U32(22)]
 		off := int(b.U64(46))
 		params, _ := b.Params(hs.HeaderLen + int(req.TemplateLen))
@@ -283,6 +292,10 @@ func (f *Server) answer(req *hs.Frame, clientSeed *[]byte) []*hs.Frame {
 		delete(f.Handles, b.U32(22))
 		return []*hs.Frame{rep(req, repClose, 4, (&hs.Builder{}).U16(0).U16(0).Bytes())}
 	case reqMkdir:
+		// Create directory (JTOpen IFSCreateDirReq): template 8, the name parameter at 28.
+		if req.TemplateLen != 8 {
+			return []*hs.Frame{rc(req, rcSyntax)}
+		}
 		name := nameOf(req, 28)
 		if f.Dirs[name] || f.Files[name] != nil {
 			return []*hs.Frame{rc(req, 0x04)}
@@ -290,6 +303,10 @@ func (f *Server) answer(req *hs.Frame, clientSeed *[]byte) []*hs.Frame {
 		f.Dirs[name] = true
 		return []*hs.Frame{rc(req, 0)}
 	case reqDelete:
+		// Delete file (JTOpen IFSDeleteFileReq): template 8, the name parameter at 28.
+		if req.TemplateLen != 8 {
+			return []*hs.Frame{rc(req, rcSyntax)}
+		}
 		name := nameOf(req, 28)
 		if _, ok := f.Files[name]; !ok {
 			return []*hs.Frame{rc(req, 0x02)}
@@ -297,9 +314,20 @@ func (f *Server) answer(req *hs.Frame, clientSeed *[]byte) []*hs.Frame {
 		delete(f.Files, name)
 		return []*hs.Frame{rc(req, 0)}
 	case reqRmdir:
-		name := nameOf(req, 28)
+		// Delete directory (JTOpen IFSDeleteDirReq): CCSID at 22, working directory handle at
+		// 24, flags (0) at 28, template 10, the name parameter at 30. The host answers 17 to
+		// the 8-byte template of a file delete.
+		if req.TemplateLen != 10 || b.U16(28) != 0 {
+			return []*hs.Frame{rc(req, rcSyntax)}
+		}
+		name := nameOf(req, 30)
 		for p := range f.Files {
 			if path.Dir(p) == name {
+				return []*hs.Frame{rc(req, 0x09)}
+			}
+		}
+		for p := range f.Dirs {
+			if p != name && path.Dir(p) == name {
 				return []*hs.Frame{rc(req, 0x09)}
 			}
 		}

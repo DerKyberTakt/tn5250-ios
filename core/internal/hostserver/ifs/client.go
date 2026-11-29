@@ -345,7 +345,10 @@ func (cl *Client) Mkdir(p string) error {
 func (cl *Client) Remove(p string, dir bool) error {
 	p = Clean(p)
 	if dir {
-		return cl.simple(reqRmdir, cpDirName, 8, (&hs.Builder{}).U16(0).U16(nameCCSID).U32(1), p, "delete folder")
+		// Delete directory (JTOpen IFSDeleteDirReq): CCSID at 22, working directory handle
+		// at 24, flags at 28, template 10. With the 8-byte template of a file delete the
+		// host answers 17 (data stream syntax error).
+		return cl.simple(reqRmdir, cpDirName, 10, (&hs.Builder{}).U16(0).U16(nameCCSID).U32(1).U16(0), p, "delete folder")
 	}
 	return cl.simple(reqDelete, cpName, 8, (&hs.Builder{}).U16(0).U16(nameCCSID).U32(1), p, "delete")
 }
@@ -579,11 +582,18 @@ func (cl *Client) upload(p string, r io.Reader, progress func(done int64), ccsid
 		for {
 			n, rerr := io.ReadFull(r, buf)
 			if n > 0 {
-				b := (&hs.Builder{}).U16(0).U32(h).U32(0).U32(uint32(done)).U16(2).U16(0xFFFF)
+				// Write request (JTOpen IFSWriteReq): handle at 22, base offset at 26, relative
+				// offset at 30, data flags at 34 (2 = reply wanted), data CCSID at 36 (template
+				// 18). From level 16 the offsets are the 64-bit ones at 38 and 46 (template 34)
+				// and the 32-bit ones must stay zero: with the offset in both, the host answers
+				// 17 (data stream syntax error) to every block after the first.
+				b := (&hs.Builder{}).U16(0).U32(h).U32(0)
 				tmpl := uint16(18)
 				if cl.level >= 16 {
-					b.U64(0).U64(uint64(done))
+					b.U32(0).U16(2).U16(0xFFFF).U64(0).U64(uint64(done))
 					tmpl = 34
+				} else {
+					b.U32(uint32(done)).U16(2).U16(0xFFFF)
 				}
 				rep, err := cl.c.Request(&hs.Frame{TemplateLen: tmpl, ReqRepID: reqWrite, Body: b.Param(cpData, buf[:n]).Bytes()})
 				if err != nil {

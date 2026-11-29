@@ -1,15 +1,9 @@
 import SwiftUI
 
-/// The small motions of the app's own screens: the roll between the home screen and the
-/// connection editor, rows that spring in, a dot that pulses, text that types itself and
-/// the little 5250 screen of the walkthrough. Everything here ends by itself (the pulse of
-/// an open session is the one exception) and is left out when Reduce Motion is on.
+/// The small motions of the walkthrough: text that types itself, the little 5250 screen, the
+/// padlock, the progress line and the burst at the end. Everything here ends by itself and
+/// is left out when Reduce Motion is on.
 enum Flair {
-    /// The home screen showed its rows once in this start of the app.
-    static var homeShown = false
-    /// The title of the home screen typed itself once in this start of the app.
-    static var titleTyped = false
-
     /// The block cursor of a terminal.
     static let block = "\u{2588}"
 
@@ -46,137 +40,6 @@ enum Flair {
                 set(1)
             }
         }
-    }
-}
-
-/// The height of a view, measured in its background.
-struct FlairHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
-/// One face of the box that rolls between the home screen and the connection editor.
-/// progress 0: the home screen is in front; 1: the editor is. The box turns backwards about
-/// its horizontal axis: the top edge of the front face tips away and the next face comes up
-/// from below, the two meeting at one edge.
-struct RollFace: ViewModifier {
-    enum Role {
-        /// The face that leaves (the home screen on a narrow screen).
-        case outgoing
-        /// The face that arrives (the editor).
-        case incoming
-        /// The home screen behind the editor card of a wide screen: it only steps back.
-        case backdrop
-    }
-
-    let progress: CGFloat
-    let height: CGFloat
-    let role: Role
-    /// Reduce Motion: no turn, only a fade.
-    let flat: Bool
-
-    /// A face is never turned all the way onto its edge.
-    private static let quarter: Double = 88
-
-    private var angle: Double {
-        if flat { return 0 }
-        switch role {
-        case .outgoing: return RollFace.quarter * Double(progress)
-        case .incoming: return -RollFace.quarter * Double(1 - progress)
-        case .backdrop: return 0
-        }
-    }
-
-    private var anchor: UnitPoint {
-        return role == .incoming ? .top : .bottom
-    }
-
-    private var shift: CGFloat {
-        if flat { return 0 }
-        switch role {
-        case .outgoing: return -height * progress
-        case .incoming: return height * (1 - progress)
-        case .backdrop: return 0
-        }
-    }
-
-    /// The face gets darker the further it is turned away.
-    private var shade: Double {
-        switch role {
-        case .outgoing: return flat ? 0 : 0.6 * Double(progress)
-        case .incoming: return flat ? 0 : 0.6 * Double(1 - progress)
-        case .backdrop: return 0.55 * Double(progress)
-        }
-    }
-
-    private var alpha: Double {
-        if !flat { return 1 }
-        switch role {
-        case .outgoing: return Double(1 - progress)
-        case .incoming: return Double(progress)
-        case .backdrop: return 1
-        }
-    }
-
-    private var scale: CGFloat {
-        return role == .backdrop && !flat ? 1 - 0.04 * progress : 1
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .overlay(Color.black.opacity(shade).ignoresSafeArea().allowsHitTesting(false))
-            .scaleEffect(scale)
-            .rotation3DEffect(.degrees(angle), axis: (x: 1, y: 0, z: 0), anchor: anchor, anchorZ: 0, perspective: 0.35)
-            .offset(y: shift)
-            .opacity(alpha)
-    }
-}
-
-/// A row that comes in from a little below, each one a moment after the one before it.
-struct StaggerIn: ViewModifier {
-    let index: Int
-    let shown: Bool
-
-    func body(content: Content) -> some View {
-        content
-            .opacity(shown ? 1 : 0)
-            .offset(y: shown ? 0 : 16)
-            .animation(.spring(response: 0.42, dampingFraction: 0.78).delay(Double(min(index, 8)) * 0.055), value: shown)
-    }
-}
-
-/// A status dot. While it pulses a ring runs out from it; with Reduce Motion it stands still.
-struct PulseDot: View {
-    let color: Color
-    var pulsing = true
-    var size: CGFloat = 10
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var wave = false
-
-    var body: some View {
-        ZStack {
-            if pulsing && !reduceMotion {
-                Circle()
-                    .stroke(color, lineWidth: 1.5)
-                    .frame(width: size, height: size)
-                    .scaleEffect(wave ? 2.4 : 1)
-                    .opacity(wave ? 0 : 0.8)
-                    .animation(.easeOut(duration: 1.6).repeatForever(autoreverses: false), value: wave)
-                    .onAppear {
-                        // After the first layout, so that only the ring moves.
-                        DispatchQueue.main.async { wave = true }
-                    }
-                    .onDisappear { wave = false }
-            }
-            Circle()
-                .fill(color)
-                .frame(width: size, height: size)
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
     }
 }
 
