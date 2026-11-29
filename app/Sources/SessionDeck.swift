@@ -120,6 +120,12 @@ struct SessionCard: View {
 
     private var link: LinkState { return LinkState.of(model) }
 
+    /// Beside the name: the device name of a connected session (the ring says it is
+    /// connected), else how the session stands.
+    private var note: String {
+        return link == .connected ? model.status.device : link.word
+    }
+
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         return VStack(spacing: 0) {
@@ -151,10 +157,12 @@ struct SessionCard: View {
                 .font(.system(size: 14, weight: .semibold))
                 .lineLimit(1)
             Spacer(minLength: 4)
-            Text(verbatim: link == .connected && !model.status.device.isEmpty ? model.status.device : link.word)
-                .font(.system(size: 11, design: .monospaced))
-                .foregroundColor(link.color)
-                .lineLimit(1)
+            if !note.isEmpty {
+                Text(verbatim: note)
+                    .font(.system(size: 11, design: .monospaced))
+                    .foregroundColor(link.color)
+                    .lineLimit(1)
+            }
             if front {
                 Button(action: close) {
                     Image(systemName: "xmark")
@@ -214,7 +222,7 @@ struct SessionDeck: View {
     private var models: [TerminalModel] { return sessions.sessions }
 
     /// How far apart two cards next to each other lie.
-    private var step: CGFloat { return cardWidth * 0.58 }
+    private var step: CGFloat { return cardWidth * 0.52 }
 
     /// Where the deck stands: the index of the card in front, moved by the finger. Past
     /// either end it follows the finger only a third of the way.

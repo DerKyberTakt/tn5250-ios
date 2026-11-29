@@ -111,7 +111,7 @@ struct HomeView: View {
                     .frame(width: panel)
             }
         } else {
-            let height = min(max(size.height * 0.37, 236), 380)
+            let height = min(max(size.height * 0.44, 260), 470)
             VStack(spacing: 0) {
                 scroll(width: size.width)
                 deck(width: size.width, height: height)
@@ -187,7 +187,7 @@ struct HomeView: View {
     private func deck(width: CGFloat, height: CGFloat) -> some View {
         // What the frame takes of the height: its heading, its padding, the dots under the deck.
         let room = height - 96 - SessionCard.barHeight
-        let card = max(150, min(width - 110, 440, room * ScreenPainter.aspect))
+        let card = max(150, min(width - 96, 580, room * ScreenPainter.aspect))
         return WireFrame("Open sessions") {
             SessionDeck(cardWidth: card.rounded())
                 .clipped()

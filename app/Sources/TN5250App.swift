@@ -98,9 +98,9 @@ struct RootView: View {
                 sessions.openDemo(profile, kind: String(kind))
             }
             if let home = env["TN5250_UITEST_HOME"] {
-                if home == "lost" && store.connections.count > 2 {
+                if home == "lost", let last = store.connections.last {
                     // A session nothing answers: its connection fails at once.
-                    var gone = store.connections[2]
+                    var gone = last
                     gone.host = "127.0.0.1"
                     gone.port = 9
                     gone.savePassword = false
