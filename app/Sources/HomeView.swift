@@ -214,7 +214,7 @@ struct HomeView: View {
                     Text("Demo system")
                         .font(.headline)
                         .foregroundColor(.white)
-                    Text("No connection needed: a canned 5250 to try.")
+                    Text("Try the app with no connection.")
                         .font(.subheadline)
                         .foregroundColor(Color(white: 0.65))
                         .lineLimit(1)

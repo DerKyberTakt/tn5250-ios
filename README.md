@@ -43,6 +43,9 @@ Free, without ads, accounts or telemetry.
 
 **Signing on**
 
+- A first start that shows the app before it asks anything: a short introduction, then a
+  look around a built-in demo system that needs no connection. The demo stays on the home
+  screen.
 - Saved connections with a first-start walkthrough and defaults for new connections.
 - Bypass sign-on: the app fills in the sign-on screen and presses Enter. The password is
   kept in the keychain of the device and used after Face ID, Touch ID or the passcode.
