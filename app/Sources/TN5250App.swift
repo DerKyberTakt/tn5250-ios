@@ -442,7 +442,11 @@ struct SessionView: View {
     var body: some View {
         VStack(spacing: 0) {
             if !model.demoScene.isEmpty {
-                TourBanner(model: model, finish: { sessions.close(model) })
+                TourBanner(model: model, finish: { done in
+                    // Gone through to the end: the demo's card leaves the connections.
+                    if done { store.demoDone = true }
+                    sessions.close(model)
+                })
             }
             if finding {
                 findBar

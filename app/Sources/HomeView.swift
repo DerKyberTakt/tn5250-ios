@@ -109,6 +109,7 @@ struct HomeView: View {
             }
             .sheet(isPresented: $showHelp) {
                 HelpView()
+                    .environmentObject(sessions)
             }
             .confirmationDialog("Delete this connection?", isPresented: deletingShown, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
@@ -183,7 +184,10 @@ struct HomeView: View {
                     card(profile, width: width - 24)
                 }
             }
-            demoCard
+            // Until the look around was finished once; after that it lives in How it works.
+            if !store.demoDone {
+                demoCard
+            }
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: store.connections.count)
     }
@@ -215,8 +219,9 @@ struct HomeView: View {
         )
     }
 
-    /// The built-in demo system: a canned 5250 that needs no connection. It is always
-    /// there, for a first look and for whoever has no system at hand.
+    /// The built-in demo system: a canned 5250 that needs no connection, for a first look
+    /// and for whoever has no system at hand. The card goes when the look around was
+    /// finished; How it works opens the demo after that.
     private var demoCard: some View {
         let open = sessions.sessions.contains { !$0.demoScene.isEmpty }
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)

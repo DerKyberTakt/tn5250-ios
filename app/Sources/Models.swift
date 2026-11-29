@@ -348,6 +348,9 @@ final class AppStore: ObservableObject {
     @Published var onboarded = false { didSet { save() } }
     /// The introduction with the robot was seen or skipped; false shows it again.
     @Published var introSeen = false { didSet { save() } }
+    /// The look around the demo system was finished: its card leaves the connections (the
+    /// demo stays reachable from How it works).
+    @Published var demoDone = false { didSet { save() } }
     /// Ask for Face ID, Touch ID or the device passcode before a saved password is used.
     @Published var confirmBeforePassword = true { didSet { save() } }
     /// The app's own compact keyboard instead of the keyboard of iOS.
@@ -370,6 +373,7 @@ final class AppStore: ObservableObject {
         var defaults: ProfileDefaults?
         var onboarded: Bool?
         var introSeen: Bool?
+        var demoDone: Bool?
         var confirmBeforePassword: Bool?
         var ownKeyboard: Bool?
         var haptics: Bool?
@@ -396,6 +400,7 @@ final class AppStore: ObservableObject {
         onboarded = saved.onboarded ?? false
         // Whoever set the app up before the introduction existed is not held up by it.
         introSeen = saved.introSeen ?? (saved.onboarded ?? false)
+        demoDone = saved.demoDone ?? false
         confirmBeforePassword = saved.confirmBeforePassword ?? true
         ownKeyboard = saved.ownKeyboard ?? false
         haptics = saved.haptics ?? true
@@ -408,7 +413,7 @@ final class AppStore: ObservableObject {
     private func save() {
         if ephemeral || loading { return }
         let saved = Saved(connections: connections, defaults: defaults, onboarded: onboarded,
-                          introSeen: introSeen, confirmBeforePassword: confirmBeforePassword, ownKeyboard: ownKeyboard,
+                          introSeen: introSeen, demoDone: demoDone, confirmBeforePassword: confirmBeforePassword, ownKeyboard: ownKeyboard,
                           haptics: haptics, reconnectOnReturn: reconnectOnReturn, keepAwake: keepAwake)
         if let data = try? JSONEncoder().encode(saved) {
             UserDefaults.standard.set(data, forKey: AppStore.key)

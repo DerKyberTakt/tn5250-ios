@@ -397,7 +397,8 @@ private struct Cable: Shape {
 /// moves on when the screen shows that the step was done.
 struct TourBanner: View {
     @ObservedObject var model: TerminalModel
-    let finish: () -> Void
+    /// Ends the look around; true when it was gone through to its last step.
+    let finish: (Bool) -> Void
     @State private var stage = 0
 
     private static let lines: [String] = [
@@ -427,7 +428,7 @@ struct TourBanner: View {
             Spacer(minLength: 4)
             Button(last ? "Done" : "End") {
                 Haptics.tap()
-                finish()
+                finish(last)
             }
             .font(.footnote.weight(.semibold))
             .padding(.horizontal, 12)
@@ -457,6 +458,7 @@ struct TourBanner: View {
 
 /// What the keys and the fingers do, in one page.
 struct HelpView: View {
+    @EnvironmentObject var sessions: SessionManager
     @Environment(\.dismiss) private var dismiss
 
     private struct Topic: Identifiable {
@@ -505,6 +507,19 @@ struct HelpView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    Button {
+                        dismiss()
+                        // The page closes first; the session comes up when it is gone.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+                            sessions.openTour()
+                        }
+                    } label: {
+                        Label("Open the demo system", systemImage: "play.rectangle")
+                    }
+                } footer: {
+                    Text("A canned 5250 that needs no connection, with the robot's guide above the screen.")
+                }
                 ForEach(HelpView.topics) { topic in
                     Section {
                         ForEach(topic.lines, id: \.0) { line in
