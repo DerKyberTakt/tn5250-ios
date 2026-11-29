@@ -11,12 +11,26 @@ import (
 // hotspots, the source colours and the keyboard can be shown (and photographed in a
 // simulator run) with no network. kind is "menu" (a main menu, the default), "source"
 // (a source member in SEU) or "window" (the enhanced interface: a list with a scroll bar
-// under a window with radio buttons and push buttons). Nothing answers: a key that asks
-// the host leaves the keyboard locked.
+// under a window with radio buttons and push buttons). On those three nothing answers: a
+// key that asks the host leaves the keyboard locked.
+//
+// kind "tour" is a session with a canned host (see tourHost): a sign-on screen, a menu, a
+// list of orders that rolls, the display of one order and a source member, each answering
+// the keys the way a system does. DemoScene says which of them is shown.
 func (t *Terminal) Demo(kind string) error {
 	t.Close()
-	session, err := tn5250.New(tn5250.Options{ScreenSize: "24x80", CodePage: 37, Enhanced: kind == "window"}, tn5250.Events{
-		Send:   func(_, _ []byte) {},
+	var host *tourHost
+	if kind == "tour" {
+		host = newTourHost()
+	}
+	var session *tn5250.Session
+	var err error
+	session, err = tn5250.New(tn5250.Options{ScreenSize: "24x80", CodePage: 37, Enhanced: kind == "window"}, tn5250.Events{
+		Send: func(b, _ []byte) {
+			if host != nil {
+				host.receive(session, b)
+			}
+		},
 		Update: func() { t.listener.ScreenChanged() },
 		Alarm:  func() { t.listener.Alarm() },
 	})
@@ -24,6 +38,8 @@ func (t *Terminal) Demo(kind string) error {
 		return err
 	}
 	switch kind {
+	case "tour":
+		session.Feed(host.first())
 	case "source":
 		session.Feed(demoSource())
 	case "window":
@@ -33,10 +49,23 @@ func (t *Terminal) Demo(kind string) error {
 		session.Feed(demoMenu())
 	}
 	t.mu.Lock()
-	t.session, t.conn, t.demo = session, nil, true
+	t.session, t.conn, t.demo, t.tour = session, nil, true, host
 	t.mu.Unlock()
 	t.listener.ScreenChanged()
 	return nil
+}
+
+// DemoScene is the screen a tour shows: "signon", "menu", "orders", "order" or "source".
+// It is "" when the terminal is not in a tour (connected to a host, or one of the still
+// demo screens).
+func (t *Terminal) DemoScene() string {
+	t.mu.Lock()
+	host, demo := t.tour, t.demo
+	t.mu.Unlock()
+	if host == nil || !demo {
+		return ""
+	}
+	return host.sceneName()
 }
 
 // 5250 attribute bytes used by the demo screens.
@@ -117,7 +146,10 @@ func demoMenu() []byte {
 }
 
 // demoSource is a free-form RPG member in SEU browse mode.
-func demoSource() []byte {
+func demoSource() []byte { return demoSourceScreen().record(2, 9) }
+
+// demoSourceScreen is the SEU screen before its cursor is placed.
+func demoSourceScreen() *demoScreen {
 	d := newDemoScreen()
 	d.text(1, 1, demoGreen, "Columns . . . :    1  71            Browse                  DEMOLIB/QRPGLESRC")
 	d.text(2, 1, demoGreen, "SEU==>")
@@ -152,7 +184,7 @@ func demoSource() []byte {
 	}
 	d.text(23, 1, demoBlue, "F3=Exit   F5=Refresh   F9=Retrieve   F10=Cursor   F11=Toggle   F12=Cancel")
 	d.text(24, 1, demoBlue, "F16=Repeat find       F24=More keys")
-	return d.record(2, 9)
+	return d
 }
 
 // wdsf appends a Write to Display Structured Field order of class D9 with the given type.

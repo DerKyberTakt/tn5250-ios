@@ -62,8 +62,9 @@ type Terminal struct {
 	mu      sync.Mutex
 	session *tn5250.Session
 	conn    *client.Conn
-	demo    bool // the built-in screen is shown: no socket, but "connected" for the app
-	plain   bool // source colouring is switched off
+	demo    bool      // the built-in screen is shown: no socket, but "connected" for the app
+	tour    *tourHost // the canned host of Demo("tour"); nil for any other session
+	plain   bool      // source colouring is switched off
 	// enhanced asks for the enhanced 5250 interface at the next Connect (see SetEnhanced).
 	enhanced bool
 }

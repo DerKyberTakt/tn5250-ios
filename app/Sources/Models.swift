@@ -279,6 +279,24 @@ enum CodePages {
         (1148, "International (euro)"),
         (1149, "Iceland (euro)"),
         (1153, "Central Europe (euro)"),
+        (290, "Japan (Katakana, single-byte)"),
+        (833, "Korea (single-byte)"),
+        (836, "China, Simplified (single-byte)"),
+        (838, "Thailand"),
+        (1027, "Japan (Latin, single-byte)"),
+        (1112, "Baltic (Latvia, Lithuania)"),
+        (1122, "Estonia"),
+        (1123, "Ukraine"),
+        (1130, "Vietnam"),
+        (1132, "Laos"),
+        (1154, "Cyrillic (euro)"),
+        (1155, "Turkey (euro)"),
+        (1156, "Baltic (euro)"),
+        (1157, "Estonia (euro)"),
+        (1158, "Ukraine (euro)"),
+        (1160, "Thailand (euro)"),
+        (1164, "Vietnam (euro)"),
+        (28709, "Taiwan, Traditional Chinese (single-byte)"),
     ]
 }
 
@@ -289,6 +307,8 @@ final class AppStore: ObservableObject {
     @Published var connections: [ConnectionProfile] = [] { didSet { save() } }
     @Published var defaults = ProfileDefaults() { didSet { save() } }
     @Published var onboarded = false { didSet { save() } }
+    /// The introduction with the robot was seen or skipped; false shows it again.
+    @Published var introSeen = false { didSet { save() } }
     /// Ask for Face ID, Touch ID or the device passcode before a saved password is used.
     @Published var confirmBeforePassword = true { didSet { save() } }
     /// The app's own compact keyboard instead of the keyboard of iOS.
@@ -310,6 +330,7 @@ final class AppStore: ObservableObject {
         var connections: [ConnectionProfile]?
         var defaults: ProfileDefaults?
         var onboarded: Bool?
+        var introSeen: Bool?
         var confirmBeforePassword: Bool?
         var ownKeyboard: Bool?
         var haptics: Bool?
@@ -324,12 +345,18 @@ final class AppStore: ObservableObject {
 
     init() {
         ephemeral = ProcessInfo.processInfo.environment.keys.contains { $0.hasPrefix("TN5250_") }
+        if ephemeral {
+            // Pictures of a test run start behind the introduction, unless they are of it.
+            introSeen = ProcessInfo.processInfo.environment["TN5250_UITEST_INTRO"] == nil
+        }
         guard !ephemeral, let data = UserDefaults.standard.data(forKey: AppStore.key),
               let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return }
         loading = true
         connections = saved.connections ?? []
         defaults = saved.defaults ?? ProfileDefaults()
         onboarded = saved.onboarded ?? false
+        // Whoever set the app up before the introduction existed is not held up by it.
+        introSeen = saved.introSeen ?? (saved.onboarded ?? false)
         confirmBeforePassword = saved.confirmBeforePassword ?? true
         ownKeyboard = saved.ownKeyboard ?? false
         haptics = saved.haptics ?? true
@@ -342,7 +369,7 @@ final class AppStore: ObservableObject {
     private func save() {
         if ephemeral || loading { return }
         let saved = Saved(connections: connections, defaults: defaults, onboarded: onboarded,
-                          confirmBeforePassword: confirmBeforePassword, ownKeyboard: ownKeyboard,
+                          introSeen: introSeen, confirmBeforePassword: confirmBeforePassword, ownKeyboard: ownKeyboard,
                           haptics: haptics, reconnectOnReturn: reconnectOnReturn, keepAwake: keepAwake)
         if let data = try? JSONEncoder().encode(saved) {
             UserDefaults.standard.set(data, forKey: AppStore.key)

@@ -16,7 +16,8 @@ struct TN5250App: App {
     }
 }
 
-/// First start: the walkthrough. After that: the home screen, or the sessions when one is in front.
+/// First start: the robot's introduction and its look around the demo system, then the
+/// setup questions. After that: the home screen, or the sessions when one is in front.
 struct RootView: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var sessions: SessionManager
@@ -25,12 +26,20 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if !store.onboarded {
-                OnboardingView()
-            } else if sessions.showingHome || sessions.sessions.isEmpty {
-                HomeView()
-            } else {
+            if !sessions.sessions.isEmpty && !sessions.showingHome {
                 SessionContainer()
+            } else if !store.introSeen {
+                // The robot's introduction; "Show me around" opens the demo system.
+                IntroScene(start: {
+                    store.introSeen = true
+                    sessions.openTour()
+                }, skip: {
+                    store.introSeen = true
+                })
+            } else if !store.onboarded {
+                OnboardingView()
+            } else {
+                HomeView()
             }
         }
         .onAppear(perform: applyTestHooks)
@@ -420,6 +429,9 @@ struct SessionView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if !model.demoScene.isEmpty {
+                TourBanner(model: model, finish: { sessions.close(model) })
+            }
             if finding {
                 findBar
             }

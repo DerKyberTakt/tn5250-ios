@@ -43,6 +43,9 @@ final class TerminalModel: NSObject, ObservableObject, Identifiable, MobileListe
     @Published var lastError = ""
     /// The screen is a sign-on screen (drives the "Sign on" key).
     @Published var onSignonScreen = false
+    /// The screen of the built-in demo system this session shows ("signon", "menu",
+    /// "orders", ...); empty for a session of a real host.
+    @Published var demoScene = ""
 
     /// Which session of its connection this is (0 for the first): picks the letter or digit
     /// of a workstation name template.
@@ -266,6 +269,8 @@ final class TerminalModel: NSObject, ObservableObject, Identifiable, MobileListe
 
         let signon = st.connected && term.signonScreen()
         if signon != onSignonScreen { onSignonScreen = signon }
+        let scene: String = term.demoScene()
+        if scene != demoScene { demoScene = scene }
 
         // The first unlocked screen after connecting decides, once: a sign-on screen gets the
         // saved user and password, anything else drops them.
@@ -397,6 +402,12 @@ final class SessionManager: ObservableObject {
     /// Opens a tool for a connection. With a saved password it signs on with it, after the
     /// owner confirmed; without one it asks for the sign-on.
     func openTool(_ kind: ToolKind, profile: ConnectionProfile, store: AppStore) {
+        if profile.host == SessionManager.demoHost {
+            // The demo system has no host servers: its tools show canned data.
+            tool = ToolTarget(kind: kind, profile: profile, user: "", password: "",
+                              sample: kind == .sql ? "sql" : "text")
+            return
+        }
         if profile.user.isEmpty || !Keychain.has(for: profile.id) {
             toolRequest = ToolRequest(kind: kind, profile: profile)
             return
@@ -436,6 +447,23 @@ final class SessionManager: ObservableObject {
         showingHome = false
         store.markUsed(profile.id)
         start(model, store: store)
+    }
+
+    /// The host name of the built-in demo system: nothing is connected for it.
+    static let demoHost = "demo"
+
+    /// Opens the built-in demo system: a canned 5250 that answers keys, with no network.
+    /// One session of it is enough; a second call goes back to the first.
+    func openTour() {
+        if let open = sessions.first(where: { !$0.demoScene.isEmpty }) {
+            select(open)
+            return
+        }
+        var profile = ConnectionProfile()
+        profile.name = "Demo system"
+        profile.host = SessionManager.demoHost
+        profile.wide = false
+        openDemo(profile, kind: "tour")
     }
 
     /// Opens a session on the built-in demo screen.

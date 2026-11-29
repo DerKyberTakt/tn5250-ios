@@ -28,6 +28,7 @@ struct HomeView: View {
     @State private var deleting: ConnectionProfile?
     @State private var showSettings = false
     @State private var showQuickScan = false
+    @State private var showHelp = false
     @State private var tipNote = false
     /// The links of the project are folded out of the foot of the screen.
     @State private var aboutOpen = false
@@ -50,6 +51,14 @@ struct HomeView: View {
                         Image(systemName: "gearshape")
                     }
                     .accessibilityLabel("Settings")
+                }
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button {
+                        showHelp = true
+                    } label: {
+                        Image(systemName: "questionmark.circle")
+                    }
+                    .accessibilityLabel("How it works")
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {
@@ -81,6 +90,9 @@ struct HomeView: View {
             .sheet(isPresented: $showSettings) {
                 SettingsView()
                     .environmentObject(store)
+            }
+            .sheet(isPresented: $showHelp) {
+                HelpView()
             }
             .confirmationDialog("Delete this connection?", isPresented: deletingShown, titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
@@ -155,6 +167,7 @@ struct HomeView: View {
                     card(profile, width: width - 24)
                 }
             }
+            demoCard
         }
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: store.connections.count)
     }
@@ -183,6 +196,47 @@ struct HomeView: View {
             duplicate: { store.duplicate(profile) },
             delete: { deleting = profile }
         )
+    }
+
+    /// The built-in demo system: a canned 5250 that needs no connection. It is always
+    /// there, for a first look and for whoever has no system at hand.
+    private var demoCard: some View {
+        let open = sessions.sessions.contains { !$0.demoScene.isEmpty }
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return Button {
+            Haptics.tap()
+            sessions.openTour()
+        } label: {
+            HStack(spacing: 12) {
+                Robot(size: 20)
+                    .frame(width: 44, height: 44)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Demo system")
+                        .font(.headline)
+                        .foregroundColor(.white)
+                    Text("No connection needed: a canned 5250 to try.")
+                        .font(.subheadline)
+                        .foregroundColor(Color(white: 0.65))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "play.fill")
+                    .font(.system(size: 13))
+                    .foregroundColor(AppColors.accent)
+                    .frame(width: 36, height: 36)
+                    .background(Color(white: 0.18))
+                    .cornerRadius(9)
+            }
+            .padding(.leading, 12)
+            .padding(.trailing, 10)
+            .padding(.vertical, 8)
+            .background(HomeStyle.plate)
+            .clipShape(shape)
+            .overlay(shape.stroke(open ? LinkState.connected.color : LinkState.idle.color, lineWidth: open ? 2 : 1))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Demo system, no connection needed")
     }
 
     /// How a connection stands: the best of its sessions decides.
@@ -321,6 +375,8 @@ struct HomeView: View {
                 withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) { aboutOpen = true }
             }
         }
+        // TN5250_UITEST_HELP opens the page that says what the keys do (pictures in CI).
+        if env["TN5250_UITEST_HELP"] != nil { showHelp = true }
         // TN5250_UITEST_EXPAND folds out the first connection (pictures in CI).
         if env["TN5250_UITEST_EXPAND"] != nil && expandedID == nil {
             expandedID = store.sortedConnections.first?.id
@@ -1006,6 +1062,15 @@ struct SettingsView: View {
                         Link(destination: url) {
                             Label("License: AGPL-3.0", systemImage: "doc.text")
                         }
+                    }
+                    if let url = Feedback.issueURL() {
+                        Link(destination: url) {
+                            Label("Report a problem", systemImage: "exclamationmark.bubble")
+                        }
+                    }
+                    Button("Watch the introduction again") {
+                        store.introSeen = false
+                        dismiss()
                     }
                     Button("Show the welcome setup again") {
                         store.onboarded = false

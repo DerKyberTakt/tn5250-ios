@@ -271,6 +271,28 @@ final class ScriptModel: ObservableObject {
         script = MobileNewScript(p.host, 0, p.tls, p.trustAnyCertificate, target.user, target.password)
     }
 
+    /// The demo has no host: Run answers with the canned results once more.
+    private func replaySample() {
+        running = true
+        status = "Running..."
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            var first: UUID?
+            for result in ScriptModel.sampleResults() {
+                self.counter += 1
+                var numbered = result
+                numbered.number = self.counter
+                self.note(numbered)
+                if numbered.hasGrid {
+                    self.results.append(numbered)
+                    if first == nil { first = numbered.id }
+                }
+            }
+            if let first = first { self.selected = first }
+            self.running = false
+            self.status = "Ready  -  demo data, no system"
+        }
+    }
+
     private static func sampleResults() -> [ScriptResult] {
         var rows = ScriptResult(statement: "SELECT ORDNO, CUSTOMER, ITEM, QTY, PRICE FROM SALES.ORDERS\n  WHERE SHIPDATE IS NULL ORDER BY ORDNO")
         rows.kind = "rows"
@@ -341,6 +363,10 @@ final class ScriptModel: ObservableObject {
     /// Runs statements in order and stops at the first one the host refuses. A statement
     /// that gives rows opens a tab; the console shows when one fails or none gave rows.
     func run(_ list: [ScriptStatement]) {
+        if script == nil && history == nil && !running && !list.isEmpty {
+            replaySample()
+            return
+        }
         guard !running, let script = script, !list.isEmpty else { return }
         running = true
         status = list.count == 1 ? "Running..." : "Running \(list.count) statements..."

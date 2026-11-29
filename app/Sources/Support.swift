@@ -34,6 +34,12 @@ enum Haptics {
         UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
     }
 
+    /// Something heavy came down: the robot of the introduction lands.
+    static func thud() {
+        if !enabled { return }
+        UIImpactFeedbackGenerator(style: .heavy).impactOccurred()
+    }
+
     /// Something went through: a barcode was taken.
     static func success() {
         if !enabled { return }
