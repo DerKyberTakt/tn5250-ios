@@ -197,7 +197,7 @@ enum CodeBackdrop {
             styled.draw(in: CGRect(x: 16, y: 8, width: size.width - 16, height: size.height + lineHeight * 2))
         }
         guard let input = CIImage(image: sharp) else { return sharp }
-        let soft = input.clampedToExtent().applyingGaussianBlur(sigma: 2.4).cropped(to: input.extent)
+        let soft = input.clampedToExtent().applyingGaussianBlur(sigma: 3.0).cropped(to: input.extent)
         guard let cg = CIContext().createCGImage(soft, from: input.extent) else { return sharp }
         return UIImage(cgImage: cg, scale: 2, orientation: .up)
     }
@@ -223,7 +223,7 @@ struct BackdropView: View {
                     Image(uiImage: code)
                         .resizable()
                         .frame(width: geo.size.width, height: geo.size.height)
-                    Color.black.opacity(0.36)
+                    Color.black.opacity(0.40)
                 }
             }
         }

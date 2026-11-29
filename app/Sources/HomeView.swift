@@ -279,7 +279,7 @@ struct HomeView: View {
             }
             .padding(.horizontal, 12)
             .frame(height: HomeStyle.footHeight)
-            .frame(maxWidth: aboutOpen ? nil : CGFloat.infinity, alignment: .leading)
+            .frame(maxWidth: aboutOpen && HomeStyle.aboutVariant != "f" ? nil : CGFloat.infinity, alignment: .leading)
             .background(HomeStyle.plate)
             .cornerRadius(12)
         }
@@ -299,23 +299,29 @@ struct HomeView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundColor(.white)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.7)
+                    .minimumScaleFactor(HomeStyle.aboutVariant == "c" ? 1 : 0.7)
             }
             .padding(.horizontal, 4)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: HomeStyle.aboutVariant == "e" ? 64 : CGFloat.infinity)
             .frame(height: HomeStyle.footHeight)
             .background(HomeStyle.plate)
             .cornerRadius(12)
         }
         .buttonStyle(.plain)
-        .transition(.move(edge: .leading).combined(with: .opacity))
+        .transition(HomeStyle.aboutVariant == "b" ? AnyTransition.identity : AnyTransition.move(edge: .leading).combined(with: .opacity))
         .accessibilityLabel(Text(verbatim: title))
     }
 
     private func appeared() {
         let env = ProcessInfo.processInfo.environment
         // TN5250_UITEST_ABOUT folds the links of the project out (pictures in CI).
-        if env["TN5250_UITEST_ABOUT"] != nil { aboutOpen = true }
+        if HomeStyle.aboutVariant == "d" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                withAnimation(.spring(response: 0.38, dampingFraction: 0.8)) { aboutOpen = true }
+            }
+        } else if env["TN5250_UITEST_ABOUT"] != nil {
+            aboutOpen = true
+        }
         // TN5250_UITEST_EXPAND folds out the first connection (pictures in CI).
         if env["TN5250_UITEST_EXPAND"] != nil && expandedID == nil {
             expandedID = store.sortedConnections.first?.id
@@ -358,6 +364,8 @@ enum HomeStyle {
     static let gold = Color(red: 0.95, green: 0.76, blue: 0.30)
     /// The height of the one line at the foot of the screen.
     static let footHeight: CGFloat = 40
+    /// DIAG: which variant of the open foot line a test run shows.
+    static let aboutVariant = ProcessInfo.processInfo.environment["TN5250_UITEST_ABOUT"] ?? ""
 }
 
 /// The small green arrow beside the information key at the foot of the home screen. While
@@ -402,6 +410,8 @@ struct WireFrame<Content: View>: View {
     let title: String
     let note: String
     let content: Content
+    /// Over the page of source the frame is darker than over a photo, so its text reads.
+    @ObservedObject private var backdrop = Backdrop.shared
 
     init(_ title: String, note: String = "", @ViewBuilder content: () -> Content) {
         self.title = title
@@ -430,7 +440,7 @@ struct WireFrame<Content: View>: View {
             content
         }
         .padding(12)
-        .background(shape.fill(Color.black.opacity(0.30)))
+        .background(shape.fill(Color.black.opacity(backdrop.image == nil ? 0.52 : 0.30)))
         .overlay(shape.stroke(HomeStyle.wire, lineWidth: 1))
     }
 }
