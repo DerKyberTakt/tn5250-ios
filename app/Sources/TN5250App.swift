@@ -23,6 +23,8 @@ struct RootView: View {
     @EnvironmentObject var sessions: SessionManager
     @Environment(\.scenePhase) private var scenePhase
     @State private var hooksApplied = false
+    @State private var showCodePages = false
+    @State private var samplePage = 37
 
     var body: some View {
         Group {
@@ -60,6 +62,11 @@ struct RootView: View {
                 .preferredColorScheme(.dark)
                 .tint(AppColors.accent)
         }
+        .sheet(isPresented: $showCodePages) {
+            NavigationStack {
+                CodePageList(codePage: $samplePage)
+            }
+        }
         .sheet(item: $sessions.toolRequest) { request in
             ToolSignOnSheet(request: request) { target in
                 // The sheet closes first; the tool comes up when it is gone.
@@ -93,6 +100,11 @@ struct RootView: View {
         if env["TN5250_UITEST_SEED"] != nil {
             store.connections = RootView.sampleConnections()
             store.onboarded = true
+        }
+        // TN5250_UITEST_CODEPAGE opens the list of host code pages (pictures in CI).
+        if env["TN5250_UITEST_CODEPAGE"] != nil {
+            store.onboarded = true
+            showCodePages = true
         }
         if env["TN5250_UITEST_KEYBOARD"] != nil {
             store.ownKeyboard = true

@@ -43,7 +43,23 @@ struct HomeView: View {
             .background(BackdropView())
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
+                ToolbarItem(placement: .principal) {
+                    VStack(spacing: 1) {
+                        Text(verbatim: "CONNECTIONS")
+                            .foregroundColor(Color(white: 0.82))
+                        if !activeNote.isEmpty {
+                            Text(verbatim: activeNote)
+                                .foregroundColor(AppColors.accent)
+                        }
+                    }
+                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                    .lineLimit(1)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                }
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button {
                         showSettings = true
@@ -159,7 +175,7 @@ struct HomeView: View {
     }
 
     private func connections(width: CGFloat) -> some View {
-        return WireFrame("Connections", note: activeNote) {
+        return WireFrame("") {
             if store.connections.isEmpty {
                 emptyState
             } else {
@@ -172,7 +188,8 @@ struct HomeView: View {
         .animation(.spring(response: 0.35, dampingFraction: 0.86), value: store.connections.count)
     }
 
-    /// "2 active sessions" beside the heading; nothing while no session is connected.
+    /// "2 active sessions" under the heading in the top bar; nothing while no session is
+    /// connected.
     private var activeNote: String {
         let active = sessions.sessions.filter { $0.status.connected }.count
         if active == 0 { return "" }
@@ -457,15 +474,12 @@ struct FoldArrow: View {
     }
 }
 
-/// A frame of one thin line around a part of the home screen, its heading inside the top
-/// left corner. It is as high as what stands in it.
+/// A frame of one thin line around a part of the home screen, its heading (when it has
+/// one) inside the top left corner. It is as high as what stands in it.
 struct WireFrame<Content: View>: View {
     let title: String
     let note: String
     let content: Content
-    /// Over the page of source the frame is darker than over a photo, so its text reads.
-    @ObservedObject private var backdrop = Backdrop.shared
-
     init(_ title: String, note: String = "", @ViewBuilder content: () -> Content) {
         self.title = title
         self.note = note
@@ -475,25 +489,27 @@ struct WireFrame<Content: View>: View {
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
         return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
-                Text(verbatim: title.uppercased())
-                    .foregroundColor(Color(white: 0.78))
-                if !note.isEmpty {
-                    Text(verbatim: "-")
-                        .foregroundColor(Color(white: 0.5))
-                    Text(verbatim: note)
-                        .foregroundColor(AppColors.accent)
+            if !title.isEmpty {
+                HStack(spacing: 8) {
+                    Text(verbatim: title.uppercased())
+                        .foregroundColor(Color(white: 0.78))
+                    if !note.isEmpty {
+                        Text(verbatim: "-")
+                            .foregroundColor(Color(white: 0.5))
+                        Text(verbatim: note)
+                            .foregroundColor(AppColors.accent)
+                    }
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 0)
+                .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                .lineLimit(1)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
             }
-            .font(.system(size: 12, weight: .semibold, design: .monospaced))
-            .lineLimit(1)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
             content
         }
         .padding(12)
-        .background(shape.fill(Color.black.opacity(backdrop.image == nil ? 0.52 : 0.30)))
+        .background(shape.fill(Color.black.opacity(0.30)))
         .overlay(shape.stroke(HomeStyle.wire, lineWidth: 1))
     }
 }
@@ -584,7 +600,15 @@ struct ConnectionCard: View {
         .overlay(shape.stroke(link.color, lineWidth: link == .idle ? 1 : 2))
         .animation(.spring(response: 0.4, dampingFraction: 0.8), value: expanded)
         .onChange(of: expanded) { open in
-            if !open { arrived = false }
+            if open {
+                // One turn later, so the tiles are in place before they come in.
+                DispatchQueue.main.async { arrived = true }
+            } else {
+                arrived = false
+            }
+        }
+        .onAppear {
+            if expanded { arrived = true }
         }
     }
 
@@ -602,7 +626,10 @@ struct ConnectionCard: View {
             .padding(.horizontal, ConnectionCard.inset)
         }
         .onAppear {
-            arrived = true
+            // Belt and braces: an open row with its tiles still out brings them in.
+            if !arrived {
+                DispatchQueue.main.async { arrived = true }
+            }
         }
     }
 
@@ -1048,7 +1075,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Home screen background")
                 } footer: {
-                    Text("A blurred copy of the photo stands behind the home screen; without one, a page of source code does. iOS does not let an app see the wallpaper of the device, so the photo is picked here. Only the blurred copy is kept, on this device.")
+                    Text("A blurred copy of the photo stands behind the home screen; without one, a soft evening sky does. iOS does not let an app see the wallpaper of the device, so the photo is picked here. Only the blurred copy is kept, on this device.")
                 }
 
                 Section("About") {

@@ -203,14 +203,82 @@ struct StyleFields: View {
     }
 }
 
-/// The code page as a form row.
+/// The code page as a row: a tap opens the list of pages with a field that narrows it.
+/// The list comes up as a sheet, so the row works in a form and outside of one.
 struct CodePagePicker: View {
     @Binding var codePage: Int
+    @State private var choosing = false
 
     var body: some View {
-        Picker("Host code page", selection: $codePage) {
-            ForEach(CodePages.all, id: \.0) { item in
-                Text(verbatim: "\(item.0)  \(item.1)").tag(item.0)
+        Button {
+            choosing = true
+        } label: {
+            HStack(spacing: 8) {
+                Text("Host code page")
+                    .foregroundColor(.primary)
+                Spacer(minLength: 8)
+                Text(verbatim: CodePages.label(codePage))
+                    .foregroundColor(.secondary)
+                    .lineLimit(1)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundColor(Color(white: 0.4))
+            }
+        }
+        .sheet(isPresented: $choosing) {
+            NavigationStack {
+                CodePageList(codePage: $codePage)
+            }
+            .preferredColorScheme(.dark)
+            .tint(AppColors.accent)
+        }
+    }
+}
+
+/// Every host code page, by number. Typing a number, a country or a language narrows the
+/// list; a tap chooses a page and goes back.
+struct CodePageList: View {
+    @Binding var codePage: Int
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+
+    var body: some View {
+        let pages = CodePages.matching(query)
+        return List {
+            if pages.isEmpty {
+                Text("No code page fits. Try a number (37), a country (Germany) or a language (German).")
+                    .foregroundColor(.secondary)
+            }
+            ForEach(pages, id: \.0) { item in
+                Button {
+                    Haptics.tick()
+                    codePage = item.0
+                    dismiss()
+                } label: {
+                    HStack(spacing: 12) {
+                        Text(verbatim: String(item.0))
+                            .font(.system(size: 15, weight: .semibold, design: .monospaced))
+                            .foregroundColor(AppColors.accent)
+                            .frame(width: 58, alignment: .leading)
+                        Text(verbatim: item.1)
+                            .foregroundColor(.primary)
+                        Spacer(minLength: 4)
+                        if item.0 == codePage {
+                            Image(systemName: "checkmark")
+                                .foregroundColor(AppColors.accent)
+                        }
+                    }
+                }
+            }
+        }
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: "Number, country or language")
+        .autocorrectionDisabled()
+        .navigationTitle("Host code page")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) {
+                Button("Cancel") { dismiss() }
             }
         }
     }

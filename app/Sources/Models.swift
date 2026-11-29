@@ -253,6 +253,45 @@ struct ProfileDefaults: Codable, Equatable {
 
 /// The host code pages of the Go core, with the names a person looks for.
 enum CodePages {
+    /// The languages of a page, for whoever types "German" and not "Germany".
+    private static let languages: [Int: String] = [
+        37: "English American Dutch Portuguese Brazilian", 273: "German Deutsch", 277: "Danish Norwegian",
+        278: "Finnish Swedish", 280: "Italian", 284: "Spanish", 285: "English British UK", 297: "French",
+        500: "Multinational Belgian Swiss", 870: "Polish Czech Slovak Hungarian Croatian Slovenian Romanian Latin-2",
+        871: "Icelandic", 875: "Greek", 1025: "Russian Bulgarian Serbian Macedonian", 1026: "Turkish",
+        1140: "English American Dutch Portuguese", 1141: "German Deutsch", 1142: "Danish Norwegian",
+        1143: "Finnish Swedish", 1144: "Italian", 1145: "Spanish", 1146: "English British UK", 1147: "French",
+        1148: "Multinational Belgian Swiss", 1149: "Icelandic",
+        1153: "Polish Czech Slovak Hungarian Croatian Slovenian Romanian Latin-2",
+        290: "Japanese", 1027: "Japanese", 833: "Korean", 836: "Chinese", 28709: "Chinese Taiwanese",
+        838: "Thai", 1160: "Thai", 1112: "Latvian Lithuanian", 1156: "Latvian Lithuanian",
+        1122: "Estonian", 1157: "Estonian", 1123: "Ukrainian", 1158: "Ukrainian",
+        1130: "Vietnamese", 1164: "Vietnamese", 1132: "Lao", 1154: "Russian Bulgarian Serbian", 1155: "Turkish",
+    ]
+
+    /// What the row of a form shows for a page: "37  USA, Canada, ...".
+    static func label(_ page: Int) -> String {
+        for item in all where item.0 == page { return "\(item.0)  \(item.1)" }
+        return String(page)
+    }
+
+    /// The pages by number that fit what was typed: every typed word has to start a word of
+    /// the number (37 or 037), the countries or the languages. Nothing typed: all of them.
+    static func matching(_ query: String) -> [(Int, String)] {
+        let sorted = all.sorted { $0.0 < $1.0 }
+        let wanted = query.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        if wanted.isEmpty { return sorted }
+        return sorted.filter { item in
+            let number = String(item.0)
+            let text = item.1 + " " + (languages[item.0] ?? "")
+            var words = text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+            words.append(number)
+            words.append(String(repeating: "0", count: max(0, 3 - number.count)) + number)
+            words.append(String(repeating: "0", count: max(0, 5 - number.count)) + number)
+            return wanted.allSatisfy { part in words.contains { $0.hasPrefix(part) } }
+        }
+    }
+
     static let all: [(Int, String)] = [
         (37, "USA, Canada, Netherlands, Portugal, Brazil"),
         (273, "Germany, Austria"),

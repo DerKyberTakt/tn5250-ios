@@ -5,7 +5,7 @@ import UIKit
 
 /// The photo behind the home screen. The user picks it in Settings: iOS does not let an app
 /// see the wallpaper of the device. Only a small, blurred copy is kept, in the app's own
-/// folder; the photo itself is not. Without a photo a page of source code stands there.
+/// folder; the photo itself is not. Without a photo a sky of plain colour stands there.
 final class Backdrop: ObservableObject {
     static let shared = Backdrop()
 
@@ -103,108 +103,35 @@ final class Backdrop: ObservableObject {
     }
 }
 
-/// What stands behind the home screen without a photo: a page of RPG in the colours the app
-/// gives source, out of focus and dark. It is drawn once for a screen size and kept.
-enum CodeBackdrop {
-    private static var cache: [String: UIImage] = [:]
-
-    private static let source: [String] = [
-        "// Order check: what is open for a customer",
-        "ctl-opt dftactgrp(*no) actgrp(*new) option(*srcstmt);",
-        "",
-        "dcl-f ORDERS keyed usage(*input);",
-        "dcl-f CUSTOMER keyed usage(*input);",
-        "",
-        "dcl-s total packed(11:2) inz(0);",
-        "dcl-s count int(10) inz(0);",
-        "dcl-s name varchar(40);",
-        "dcl-c LIMIT 2500.00;",
-        "",
-        "dcl-pi *n;",
-        "  customer packed(7:0) const;",
-        "end-pi;",
-        "",
-        "chain (customer) CUSTOMER;",
-        "if not %found(CUSTOMER);",
-        "  dsply ('Customer ' + %char(customer) + ' not found');",
-        "  return;",
-        "endif;",
-        "name = %trim(CUNAME);",
-        "",
-        "setll (customer) ORDERS;",
-        "reade (customer) ORDERS;",
-        "dow not %eof(ORDERS);",
-        "  if ORSTAT = 'O';",
-        "    total += ORAMT;",
-        "    count += 1;",
-        "  endif;",
-        "  reade (customer) ORDERS;",
-        "enddo;",
-        "",
-        "exec sql",
-        "  select count(*) into :count",
-        "    from ORDERS",
-        "   where ORCUST = :customer and ORSTAT = 'O';",
-        "",
-        "if total > LIMIT;",
-        "  dsply (name + ' is over the limit: ' + %editc(total: 'J'));",
-        "else;",
-        "  dsply (%char(count) + ' open orders, ' + %editc(total: 'J'));",
-        "endif;",
-        "",
-        "*inlr = *on;",
-        "return;",
-        "",
-    ]
-
-    static func image(size: CGSize) -> UIImage? {
-        let width = Int(size.width.rounded())
-        let height = Int(size.height.rounded())
-        if width < 50 || height < 50 { return nil }
-        let key = "\(width)x\(height)"
-        if let hit = cache[key] { return hit }
-        let picture = draw(CGSize(width: width, height: height))
-        if cache.count > 3 { cache.removeAll() }
-        cache[key] = picture
-        return picture
-    }
-
-    private static func draw(_ size: CGSize) -> UIImage {
-        let font = UIFont.monospacedSystemFont(ofSize: size.width > 700 ? 15 : 12, weight: .regular)
-        let lineHeight = (font.lineHeight * 1.3).rounded()
-        let needed = Int(size.height / lineHeight) + 2
-        var lines = ["**free"]
-        while lines.count < needed { lines.append(contentsOf: source) }
-        let text = lines.prefix(needed).joined(separator: "\n")
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.minimumLineHeight = lineHeight
-        paragraph.maximumLineHeight = lineHeight
-        paragraph.lineBreakMode = .byClipping
-        let styled = NSMutableAttributedString(string: text, attributes: [
-            .font: font,
-            .foregroundColor: SourceColors.plain,
-            .paragraphStyle: paragraph,
-        ])
-        if let tokens = SourceColors.tokens(of: text, language: "rpg") {
-            SourceColors.apply(tokens, to: styled)
+/// What stands behind the home screen without a photo: the sky from above the clouds down
+/// to the ground, out of focus. Nothing but colour, so nothing competes with what stands
+/// in front of it.
+struct SkyBackdrop: View {
+    var body: some View {
+        GeometryReader { geo in
+            ZStack {
+                LinearGradient(stops: [
+                    Gradient.Stop(color: Color(red: 0.06, green: 0.10, blue: 0.21), location: 0.0),
+                    Gradient.Stop(color: Color(red: 0.17, green: 0.27, blue: 0.46), location: 0.28),
+                    Gradient.Stop(color: Color(red: 0.45, green: 0.56, blue: 0.70), location: 0.50),
+                    Gradient.Stop(color: Color(red: 0.58, green: 0.62, blue: 0.68), location: 0.58),
+                    Gradient.Stop(color: Color(red: 0.27, green: 0.32, blue: 0.40), location: 0.74),
+                    Gradient.Stop(color: Color(red: 0.07, green: 0.09, blue: 0.12), location: 1.0),
+                ], startPoint: .top, endPoint: .bottom)
+                // Haze where the clouds end, a little off the middle.
+                RadialGradient(colors: [Color.white.opacity(0.20), Color.white.opacity(0.0)],
+                               center: UnitPoint(x: 0.72, y: 0.54), startRadius: 4,
+                               endRadius: max(geo.size.width, geo.size.height) * 0.55)
+                RadialGradient(colors: [Color(red: 0.95, green: 0.72, blue: 0.50).opacity(0.14), Color.white.opacity(0.0)],
+                               center: UnitPoint(x: 0.18, y: 0.60), startRadius: 4,
+                               endRadius: max(geo.size.width, geo.size.height) * 0.40)
+            }
         }
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 2
-        format.opaque = true
-        let sharp = UIGraphicsImageRenderer(size: size, format: format).image { context in
-            UIColor(red: 0.02, green: 0.05, blue: 0.08, alpha: 1).setFill()
-            context.fill(CGRect(origin: .zero, size: size))
-            styled.draw(in: CGRect(x: 16, y: 8, width: size.width - 16, height: size.height + lineHeight * 2))
-        }
-        guard let input = CIImage(image: sharp) else { return sharp }
-        let soft = input.clampedToExtent().applyingGaussianBlur(sigma: 3.0).cropped(to: input.extent)
-        guard let cg = CIContext().createCGImage(soft, from: input.extent) else { return sharp }
-        return UIImage(cgImage: cg, scale: 2, orientation: .up)
     }
 }
 
-/// What stands behind the home screen: the blurred photo, or a page of source code, under a
-/// dark veil so the text in front stays readable.
+/// What stands behind the home screen: the blurred photo, or the sky, under a dark veil so
+/// the text in front stays readable.
 struct BackdropView: View {
     @ObservedObject private var backdrop = Backdrop.shared
 
@@ -219,11 +146,9 @@ struct BackdropView: View {
                         .frame(width: geo.size.width, height: geo.size.height)
                         .clipped()
                     Color.black.opacity(0.42)
-                } else if let code = CodeBackdrop.image(size: geo.size) {
-                    Image(uiImage: code)
-                        .resizable()
-                        .frame(width: geo.size.width, height: geo.size.height)
-                    Color.black.opacity(0.40)
+                } else {
+                    SkyBackdrop()
+                    Color.black.opacity(0.30)
                 }
             }
         }
