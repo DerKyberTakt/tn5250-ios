@@ -127,6 +127,16 @@ struct RootView: View {
         if let kind = env["TN5250_UITEST_KEYBOARD"] {
             store.keyboardLayout = kind.hasPrefix("fn") ? .function : .classic
         }
+        // TN5250_UITEST_LANDSCAPE turns the device on its side (pictures in CI).
+        if env["TN5250_UITEST_LANDSCAPE"] != nil {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                for scene in UIApplication.shared.connectedScenes {
+                    if let window = scene as? UIWindowScene {
+                        window.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+                    }
+                }
+            }
+        }
         if env["TN5250_UITEST_KEYBOARDS"] != nil {
             store.onboarded = true
             store.keyboardLayout = .function
@@ -463,8 +473,17 @@ struct SessionView: View {
         return sizeClass == .regular
     }
 
+    /// The bar carries F1 to F24 unless the connection hides them, or the keyboard with
+    /// function keys is up and has them on its Fn page. With a keyboard attached iOS shows no
+    /// keyboard on screen, so the bar keeps them.
+    private var barFunctionKeys: Bool {
+        if !model.profile.style.showFunctionKeys { return false }
+        return !(store.keyboardLayout == .function && keyboardUp && GCKeyboard.coalesced == nil)
+    }
+
     private var keyBar: some View {
-        KeyBar(model: model, showKeyboard: $showKeyboard, onScan: { showScanner = true }, onFind: openFind, panel: panel)
+        KeyBar(model: model, showKeyboard: $showKeyboard, onScan: { showScanner = true }, onFind: openFind,
+               panel: panel, functionKeys: barFunctionKeys)
             .environmentObject(store)
             .environmentObject(sessions)
     }
@@ -485,7 +504,7 @@ struct SessionView: View {
                 // With the keyboard up, the key bar rides on top of it (the system places
                 // it there in every orientation); without it, the bar is at the bottom.
                 TerminalView(model: model, showKeyboard: keyboardUp, accessory: AnyView(keyBar),
-                             accessoryHeight: KeyBar.height(panel: panel, functionKeys: model.profile.style.showFunctionKeys),
+                             accessoryHeight: KeyBar.height(panel: panel, functionKeys: barFunctionKeys),
                              keyboard: store.keyboardLayout,
                              find: finding ? findText : "", findIndex: findIndex,
                              onFindCount: { count in findCount = count },
@@ -671,6 +690,8 @@ struct KeyBar: View {
     /// A wide screen: a panel with the function keys in two rows of twelve and one row of
     /// the other keys, every key in sight. Otherwise one row that scrolls sideways.
     var panel = false
+    /// F1 to F24 are in the bar (the session decides: see SessionView.barFunctionKeys).
+    var functionKeys = true
 
     private let actions: [(String, String)] = [
         ("Enter", "enter"), ("Tab", "tab"), ("BkTab", "backtab"), ("FldExit", "fieldExit"),
@@ -688,13 +709,6 @@ struct KeyBar: View {
         return rows * panelKeyHeight + (rows - 1) * panelGap + 12
     }
 
-    /// The keyboard with function keys has them on its Fn page: the scrolling row then
-    /// leaves them out while that keyboard is up. With a keyboard attached iOS shows no
-    /// keyboard on screen, so they stay.
-    private var functionKeysOnKeyboard: Bool {
-        return store.keyboardLayout == .function && showKeyboard && GCKeyboard.coalesced == nil
-    }
-
     var body: some View {
         if panel {
             panelBody
@@ -705,7 +719,7 @@ struct KeyBar: View {
 
     private var panelBody: some View {
         VStack(spacing: KeyBar.panelGap) {
-            if model.profile.style.showFunctionKeys {
+            if functionKeys {
                 HStack(spacing: 5) {
                     ForEach(1...12, id: \.self) { n in
                         panelKey("F\(n)") { model.pressPF(n) }
@@ -770,7 +784,7 @@ struct KeyBar: View {
                     }
                     key(item.0) { model.press(item.1) }
                 }
-                if model.profile.style.showFunctionKeys && !functionKeysOnKeyboard {
+                if functionKeys {
                     ForEach(1...24, id: \.self) { n in
                         key("F\(n)") { model.pressPF(n) }
                     }

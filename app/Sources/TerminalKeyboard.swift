@@ -188,7 +188,9 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
         button.setTitle(title, for: .normal)
         let plain = key.output != nil || key.special == .space
         let function = key.pf != nil
-        button.titleLabel?.font = UIFont.systemFont(ofSize: plain ? 21 : (function ? 18 : 16), weight: function ? .medium : .regular)
+        // A word on a narrow key (the last row of the function keys on an iPhone) is smaller.
+        let word: CGFloat = !pad && page == .functions && key.label.count > 3 ? 13 : 16
+        button.titleLabel?.font = UIFont.systemFont(ofSize: plain ? 21 : (function ? 18 : word), weight: function ? .medium : .regular)
         button.titleLabel?.adjustsFontSizeToFitWidth = true
         button.titleLabel?.minimumScaleFactor = 0.6
         button.setTitleColor(.white, for: .normal)

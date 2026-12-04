@@ -130,6 +130,8 @@ jobs:
             shot 18-file-grid 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=grid
             shot 19-file-dump 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=dump
             shot 20-file-doc 7 SIMCTL_CHILD_TN5250_UITEST_TOOL=doc
+            shot 21-landscape-fn 7 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_KEYBOARD=fn SIMCTL_CHILD_TN5250_UITEST_LANDSCAPE=1
+            shot 22-landscape 7 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_LANDSCAPE=1
             finish
           fi
           if device iphone 'iPhone 1[5-9]( Pro)? \('; then
@@ -162,6 +164,8 @@ jobs:
             shot 17b-file-cl 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=cl
             shot 18-file-grid 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=grid
             shot 20-file-doc 7 SIMCTL_CHILD_TN5250_UITEST_TOOL=doc
+            shot 21-landscape-fn 7 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_KEYBOARD=fn SIMCTL_CHILD_TN5250_UITEST_LANDSCAPE=1
+            shot 22-landscape 7 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_LANDSCAPE=1
             finish
           fi
           ls -la shots
