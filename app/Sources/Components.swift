@@ -197,6 +197,7 @@ struct StyleFields: View {
         }
         .pickerStyle(.segmented)
         Toggle("Bold text", isOn: $style.boldText)
+        Toggle("Fill the width of the screen", isOn: $style.fillWidth)
         Toggle("Tap menu options and function keys", isOn: $style.hotspots)
         Toggle("Colour source code in SEU", isOn: $style.sourceColors)
         Toggle("Function keys in the key bar", isOn: $style.showFunctionKeys)

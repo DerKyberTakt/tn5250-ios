@@ -1,3 +1,4 @@
+import GameController
 import SwiftUI
 
 @main
@@ -24,6 +25,7 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var hooksApplied = false
     @State private var showCodePages = false
+    @State private var showKeyboards = false
     @State private var samplePage = 37
 
     var body: some View {
@@ -67,6 +69,19 @@ struct RootView: View {
                 CodePageList(codePage: $samplePage)
             }
         }
+        .sheet(isPresented: $showKeyboards) {
+            NavigationStack {
+                Form {
+                    Section {
+                        KeyboardChoices()
+                    } header: {
+                        Text("Keyboard")
+                    }
+                }
+            }
+            .environmentObject(store)
+            .preferredColorScheme(.dark)
+        }
         .sheet(item: $sessions.toolRequest) { request in
             ToolSignOnSheet(request: request) { target in
                 // The sheet closes first; the tool comes up when it is gone.
@@ -106,8 +121,16 @@ struct RootView: View {
             store.onboarded = true
             showCodePages = true
         }
-        if env["TN5250_UITEST_KEYBOARD"] != nil {
-            store.ownKeyboard = true
+        // TN5250_UITEST_KEYBOARD=fn|fnpage is the keyboard with function keys (fnpage with
+        // those in front), anything else the plain one; TN5250_UITEST_KEYBOARDS opens the
+        // list of keyboards (pictures in CI).
+        if let kind = env["TN5250_UITEST_KEYBOARD"] {
+            store.keyboardLayout = kind.hasPrefix("fn") ? .function : .classic
+        }
+        if env["TN5250_UITEST_KEYBOARDS"] != nil {
+            store.onboarded = true
+            store.keyboardLayout = .function
+            showKeyboards = true
         }
         if let kinds = env["TN5250_UITEST_DEMO"] {
             store.onboarded = true
@@ -418,6 +441,7 @@ struct SessionView: View {
     /// False for the session that stands beside the one in front: it shows its screen,
     /// but the keyboard and the key bar belong to the other one until it is tapped.
     var front = true
+    @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var showKeyboard = true
     @State private var showScanner = false
     @State private var finding = false
@@ -433,8 +457,14 @@ struct SessionView: View {
             && sessions.tool == nil && sessions.toolRequest == nil
     }
 
+    /// A wide screen (an iPad that is not shared with another app) has the key bar as a
+    /// panel: the function keys in two rows of twelve, nothing to scroll.
+    private var panel: Bool {
+        return sizeClass == .regular
+    }
+
     private var keyBar: some View {
-        KeyBar(model: model, showKeyboard: $showKeyboard, onScan: { showScanner = true }, onFind: openFind)
+        KeyBar(model: model, showKeyboard: $showKeyboard, onScan: { showScanner = true }, onFind: openFind, panel: panel)
             .environmentObject(store)
             .environmentObject(sessions)
     }
@@ -455,7 +485,8 @@ struct SessionView: View {
                 // With the keyboard up, the key bar rides on top of it (the system places
                 // it there in every orientation); without it, the bar is at the bottom.
                 TerminalView(model: model, showKeyboard: keyboardUp, accessory: AnyView(keyBar),
-                             ownKeyboard: store.ownKeyboard,
+                             accessoryHeight: KeyBar.height(panel: panel, functionKeys: model.profile.style.showFunctionKeys),
+                             keyboard: store.keyboardLayout,
                              find: finding ? findText : "", findIndex: findIndex,
                              onFindCount: { count in findCount = count },
                              front: front, onFront: { sessions.select(model) })
@@ -637,6 +668,9 @@ struct KeyBar: View {
     @Binding var showKeyboard: Bool
     var onScan: () -> Void = {}
     var onFind: () -> Void = {}
+    /// A wide screen: a panel with the function keys in two rows of twelve and one row of
+    /// the other keys, every key in sight. Otherwise one row that scrolls sideways.
+    var panel = false
 
     private let actions: [(String, String)] = [
         ("Enter", "enter"), ("Tab", "tab"), ("BkTab", "backtab"), ("FldExit", "fieldExit"),
@@ -644,7 +678,84 @@ struct KeyBar: View {
         ("SysRq", "sysreq"), ("Help", "help"),
     ]
 
+    private static let panelKeyHeight: CGFloat = 34
+    private static let panelGap: CGFloat = 5
+
+    /// The height the bar needs on top of the keyboard.
+    static func height(panel: Bool, functionKeys: Bool) -> CGFloat {
+        if !panel { return 50 }
+        let rows: CGFloat = functionKeys ? 3 : 1
+        return rows * panelKeyHeight + (rows - 1) * panelGap + 12
+    }
+
+    /// The keyboard with function keys has them on its Fn page: the scrolling row then
+    /// leaves them out while that keyboard is up. With a keyboard attached iOS shows no
+    /// keyboard on screen, so they stay.
+    private var functionKeysOnKeyboard: Bool {
+        return store.keyboardLayout == .function && showKeyboard && GCKeyboard.coalesced == nil
+    }
+
     var body: some View {
+        if panel {
+            panelBody
+        } else {
+            rowBody
+        }
+    }
+
+    private var panelBody: some View {
+        VStack(spacing: KeyBar.panelGap) {
+            if model.profile.style.showFunctionKeys {
+                HStack(spacing: 5) {
+                    ForEach(1...12, id: \.self) { n in
+                        panelKey("F\(n)") { model.pressPF(n) }
+                    }
+                }
+                HStack(spacing: 5) {
+                    ForEach(13...24, id: \.self) { n in
+                        panelKey("F\(n)") { model.pressPF(n) }
+                    }
+                }
+            }
+            HStack(spacing: 5) {
+                panelKey(showKeyboard ? "Hide kbd" : "Keyboard") { showKeyboard.toggle() }
+                if model.onSignonScreen && model.hasSavedPassword {
+                    panelKey("Sign on", highlighted: true) { sessions.signOn(model, store: store) }
+                }
+                ForEach(actions, id: \.1) { item in
+                    // Enter is on every keyboard; the panel has it while none is up.
+                    if item.1 == "help" {
+                        panelKey("Find", action: onFind)
+                        panelKey("Scan", action: onScan)
+                    }
+                    if item.1 != "enter" || !showKeyboard {
+                        panelKey(item.0) { model.press(item.1) }
+                    }
+                }
+                panelKey("Disconnect") { model.disconnect() }
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(AppColors.bar)
+    }
+
+    private func panelKey(_ title: String, highlighted: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(verbatim: title)
+                .font(.system(size: 14, weight: .medium, design: .monospaced))
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .padding(.horizontal, 2)
+                .frame(maxWidth: .infinity)
+                .frame(height: KeyBar.panelKeyHeight)
+                .background(highlighted ? AppColors.accent : Color(white: 0.22))
+                .foregroundColor(highlighted ? .black : .white)
+                .cornerRadius(6)
+        }
+    }
+
+    private var rowBody: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
                 key(showKeyboard ? "Hide kbd" : "Keyboard") { showKeyboard.toggle() }
@@ -659,7 +770,7 @@ struct KeyBar: View {
                     }
                     key(item.0) { model.press(item.1) }
                 }
-                if model.profile.style.showFunctionKeys {
+                if model.profile.style.showFunctionKeys && !functionKeysOnKeyboard {
                     ForEach(1...24, id: \.self) { n in
                         key("F\(n)") { model.pressPF(n) }
                     }

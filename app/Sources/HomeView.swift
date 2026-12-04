@@ -1068,11 +1068,11 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    Toggle("TN5250 keyboard", isOn: $store.ownKeyboard)
+                    KeyboardChoices()
                 } header: {
                     Text("Keyboard")
                 } footer: {
-                    Text("A compact English (US) keyboard with a number row and arrow keys, and nothing between a key and the screen: no autocorrect, no suggestions. Off: the keyboard of iOS, in your language.")
+                    Text("The TN5250 keyboards have nothing between a key and the screen: no autocorrect, no suggestions. On an iPad the function keys also stand in two rows above the keyboard, and stay there with a keyboard attached.")
                 }
 
                 Section {

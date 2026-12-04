@@ -70,6 +70,11 @@ final class TerminalCanvas: UIView, UIKeyInput {
     private var pinchStartZoom: CGFloat = 1
     private var dragRecognizer: UIPanGestureRecognizer?
     private static let maxZoom: CGFloat = 6
+    /// Fill the width: the characters are widened at most this much.
+    private static let maxStretch: CGFloat = 2
+    /// The screen is not shrunk below this font size only to make its height fit: with a
+    /// keyboard up in landscape it scrolls and follows the cursor.
+    private static let readableSize: CGFloat = 9
 
     // UITextInputTraits: a terminal wants the keys as typed.
     var autocorrectionType: UITextAutocorrectionType = .no
@@ -108,6 +113,8 @@ final class TerminalCanvas: UIView, UIKeyInput {
         var cellH: CGFloat
         var originX: CGFloat
         var originY: CGFloat
+        /// How much wider than the font a cell is (fill the width); 1 = as the font.
+        var stretch: CGFloat
     }
 
     private struct Metrics {
@@ -116,6 +123,7 @@ final class TerminalCanvas: UIView, UIKeyInput {
         var cellH: CGFloat
         var width: CGFloat  // of the whole screen
         var height: CGFloat
+        var stretch: CGFloat
     }
 
     /// The font and cell size at a zoom factor: at 1 the whole screen fits the view.
@@ -126,12 +134,31 @@ final class TerminalCanvas: UIView, UIKeyInput {
         let h10 = probe.lineHeight
         let cols = CGFloat(max(state.cols, 1))
         let rows = CGFloat(max(state.rows, 1))
-        let fit = max(4, min(bounds.width / cols / w10, bounds.height / rows / h10) * 10)
+        let widthFit = bounds.width / cols / w10 * 10
+        let heightFit = bounds.height / rows / h10 * 10
+        // The whole screen fits the view, but a short view (a keyboard up in landscape) does
+        // not shrink it below a readable size: the screen then scrolls and follows the cursor.
+        let fit = max(4, min(widthFit, max(heightFit, min(widthFit, TerminalCanvas.readableSize))))
+        // Fill the width: a screen that would stand in the middle is widened to the edges.
+        var stretch: CGFloat = 1
+        if style.fillWidth {
+            let natural = w10 * fit / 10 * cols
+            if natural > 0 && natural < bounds.width {
+                stretch = min(TerminalCanvas.maxStretch, bounds.width / natural)
+            }
+        }
         let size = fit * factor
         let font = UIFont.monospacedSystemFont(ofSize: size, weight: weight)
-        let cellW = w10 * size / 10
+        let cellW = w10 * size / 10 * stretch
         let cellH = h10 * size / 10
-        return Metrics(font: font, cellW: cellW, cellH: cellH, width: cellW * cols, height: cellH * rows)
+        return Metrics(font: font, cellW: cellW, cellH: cellH, width: cellW * cols, height: cellH * rows, stretch: stretch)
+    }
+
+    /// The screen is larger than the view: enlarged by the fingers, or too tall for a short view.
+    private func overflows() -> Bool {
+        if bounds.width <= 0 || bounds.height <= 0 { return false }
+        let m = metrics(zoom: zoom)
+        return m.width > bounds.width + 0.5 || m.height > bounds.height + 0.5
     }
 
     private func grid() -> Grid {
@@ -139,7 +166,7 @@ final class TerminalCanvas: UIView, UIKeyInput {
         // A screen narrower than the view sits in the middle; a wider one starts at -pan.
         let originX = m.width <= bounds.width ? (bounds.width - m.width) / 2 : -min(max(pan.x, 0), m.width - bounds.width)
         let originY = m.height <= bounds.height ? 0 : -min(max(pan.y, 0), m.height - bounds.height)
-        return Grid(font: m.font, cellW: m.cellW, cellH: m.cellH, originX: originX, originY: originY)
+        return Grid(font: m.font, cellW: m.cellW, cellH: m.cellH, originX: originX, originY: originY, stretch: m.stretch)
     }
 
     // MARK: zoom
@@ -163,9 +190,10 @@ final class TerminalCanvas: UIView, UIKeyInput {
         onViewChange?(zoom, pan)
     }
 
-    /// Moves an enlarged screen so the cursor is in view (typing must stay visible).
-    private func revealCursor() {
-        if zoom <= 1.01 || bounds.width <= 0 { return }
+    /// Moves a screen that is larger than the view so the cursor is in view (typing must stay
+    /// visible). `notify` is false from a layout pass, where only the drawing follows.
+    private func revealCursor(notify: Bool = true) {
+        if !overflows() { return }
         let m = metrics(zoom: zoom)
         let x = CGFloat(state.cursorCol) * m.cellW
         let y = CGFloat(state.cursorRow) * m.cellH
@@ -176,7 +204,7 @@ final class TerminalCanvas: UIView, UIKeyInput {
         if y + m.cellH > next.y + bounds.height { next.y = y + m.cellH - bounds.height }
         pan = next
         clampPan()
-        onViewChange?(zoom, pan)
+        if notify { onViewChange?(zoom, pan) }
     }
 
     @objc private func handlePinch(_ recognizer: UIPinchGestureRecognizer) {
@@ -208,12 +236,14 @@ final class TerminalCanvas: UIView, UIKeyInput {
 
     /// A drag only moves an enlarged screen; at normal size a touch is a tap on a position.
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer === dragRecognizer { return zoom > 1.01 }
+        if gestureRecognizer === dragRecognizer { return zoom > 1.01 || overflows() }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        // A keyboard that came up made the view shorter: the cursor's row stays in sight.
+        revealCursor(notify: false)
         clampPan()
     }
 
@@ -288,10 +318,20 @@ final class TerminalCanvas: UIView, UIKeyInput {
                     if nondisplay || code == 0x20 || code == 0 { continue }
                     guard let scalar = Unicode.Scalar(code) else { continue }
                     let text = String(Character(scalar)) as NSString
-                    text.draw(at: CGPoint(x: x, y: y), withAttributes: [
+                    let attributes: [NSAttributedString.Key: Any] = [
                         .font: g.font,
                         .foregroundColor: reverse ? background : color,
-                    ])
+                    ]
+                    if g.stretch > 1.001 {
+                        // Fill the width: the character is drawn as wide as its cell.
+                        ctx.saveGState()
+                        ctx.translateBy(x: x, y: y)
+                        ctx.scaleBy(x: g.stretch, y: 1)
+                        text.draw(at: .zero, withAttributes: attributes)
+                        ctx.restoreGState()
+                    } else {
+                        text.draw(at: CGPoint(x: x, y: y), withAttributes: attributes)
+                    }
                 }
             }
         }
@@ -430,7 +470,7 @@ final class TerminalCanvas: UIView, UIKeyInput {
 
     /// Moves an enlarged screen so the current match is in view.
     private func revealMatch() {
-        if findMatches.isEmpty || zoom <= 1.01 || bounds.width <= 0 || state.cols <= 0 { return }
+        if findMatches.isEmpty || !overflows() || state.cols <= 0 { return }
         let current = ((findCurrent % findMatches.count) + findMatches.count) % findMatches.count
         let match = findMatches[current]
         let m = metrics(zoom: zoom)
@@ -653,8 +693,10 @@ struct TerminalView: UIViewRepresentable {
     var showKeyboard: Bool
     /// The key bar to put on top of the keyboard.
     var accessory: AnyView?
-    /// Use the app's own keyboard instead of the keyboard of iOS.
-    var ownKeyboard = false
+    /// The height of the key bar on top of the keyboard (the iPad's panel is three rows).
+    var accessoryHeight: CGFloat = 50
+    /// The keyboard of iOS, or one of the app's own.
+    var keyboard = KeyboardLayout.system
     /// Find on screen: the text, which match is current, and where the count goes.
     var find = ""
     var findIndex = 0
@@ -675,7 +717,7 @@ struct TerminalView: UIViewRepresentable {
         let view = TerminalCanvas(frame: .zero)
         if let accessory = accessory {
             let host = UIHostingController(rootView: accessory)
-            host.view.frame = CGRect(x: 0, y: 0, width: 320, height: 50)
+            host.view.frame = CGRect(x: 0, y: 0, width: 320, height: accessoryHeight)
             host.view.autoresizingMask = [.flexibleWidth]
             host.view.backgroundColor = UIColor(white: 0.08, alpha: 1)
             if #available(iOS 16.4, *) {
@@ -707,13 +749,18 @@ struct TerminalView: UIViewRepresentable {
         if let accessory = accessory {
             context.coordinator.host?.rootView = accessory
         }
-        if ownKeyboard && view.ownKeyboard == nil {
-            let keyboard = TerminalKeyboard()
-            keyboard.target = view
-            keyboard.onAction = { [weak view] action in view?.onAction?(action) }
-            view.ownKeyboard = keyboard
-        } else if !ownKeyboard && view.ownKeyboard != nil {
-            view.ownKeyboard = nil
+        if let bar = context.coordinator.host?.view, abs(bar.frame.height - accessoryHeight) > 0.5 {
+            bar.frame.size.height = accessoryHeight
+            view.reloadInputViews()
+        }
+        if keyboard == .system {
+            if view.ownKeyboard != nil { view.ownKeyboard = nil }
+        } else if view.ownKeyboard?.kind != keyboard {
+            let board = TerminalKeyboard(kind: keyboard)
+            board.target = view
+            board.onAction = { [weak view] action in view?.onAction?(action) }
+            board.onPF = { [weak view] number in view?.onPF?(number) }
+            view.ownKeyboard = board
         }
         view.style = model.profile.style
         view.state = model.screen

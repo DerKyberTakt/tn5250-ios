@@ -2,22 +2,28 @@ import UIKit
 
 /// The app's own keyboard, an option instead of the keyboard of iOS: lower, a number row
 /// always there, the arrow keys, and nothing between a key and the terminal (no
-/// autocorrect, no suggestions, no network). One layout: English (US). Whoever needs
-/// another language keeps the keyboard of iOS.
+/// autocorrect, no suggestions, no network). One layout of letters: English (US). Whoever
+/// needs another language keeps the keyboard of iOS. The kind with function keys has an Fn
+/// key: it slides the letters aside for F1 to F24, and ABC slides them back.
 final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
     /// The view that gets the characters.
     weak var target: UIKeyInput?
     /// Key actions of the terminal ("left", "enter", ...).
     var onAction: ((String) -> Void)?
+    /// A function key of the Fn page: 1 to 24.
+    var onPF: ((Int) -> Void)?
+    /// Which of the app's keyboards this is (never `.system`).
+    let kind: KeyboardLayout
 
-    private enum Page { case letters, symbols }
+    private enum Page { case letters, symbols, functions }
     private enum Shift { case off, once, locked }
-    private enum Special { case shift, backspace, layer, space }
+    private enum Special { case shift, backspace, layer, space, fn, abc }
 
     private struct Key {
         var label: String
         var output: String?
         var action: String?
+        var pf: Int?
         var special: Special?
         var weight: CGFloat = 1
         var spacer = false
@@ -30,14 +36,17 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
     private var shift = Shift.off
     private let rows = UIStackView()
     private var repeatTimer: Timer?
+    private let pad = UIDevice.current.userInterfaceIdiom == .pad
 
     var enableInputClicksWhenVisible: Bool { return true }
 
-    init() {
-        let pad = UIDevice.current.userInterfaceIdiom == .pad
-        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: pad ? 286 : 256), inputViewStyle: .keyboard)
+    init(kind: KeyboardLayout = .classic) {
+        self.kind = kind
+        let tall = UIDevice.current.userInterfaceIdiom == .pad
+        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: tall ? 286 : 256), inputViewStyle: .keyboard)
         autoresizingMask = [.flexibleWidth]
         allowsSelfSizing = false
+        clipsToBounds = true
         rows.axis = .vertical
         rows.spacing = pad ? 8 : 6
         rows.distribution = .fillEqually
@@ -49,6 +58,10 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
             rows.topAnchor.constraint(equalTo: topAnchor, constant: 6),
             rows.bottomAnchor.constraint(equalTo: safeAreaLayoutGuide.bottomAnchor, constant: -4),
         ])
+        // TN5250_UITEST_KEYBOARD=fnpage starts on the function keys (pictures in CI).
+        if kind == .function && ProcessInfo.processInfo.environment["TN5250_UITEST_KEYBOARD"] == "fnpage" {
+            page = .functions
+        }
         rebuild()
     }
 
@@ -62,16 +75,27 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
         return text.map { Key.char(String($0)) }
     }
 
-    private func layout() -> [[Key]] {
-        let bottom: [Key] = [
-            Key(label: page == .letters ? "#+=" : "ABC", special: .layer, weight: 1.5),
-            Key(label: "\u{2190}", action: "left"),
-            Key(label: "\u{2191}", action: "up"),
-            Key(label: "space", special: .space, weight: 3.5),
-            Key(label: "\u{2193}", action: "down"),
-            Key(label: "\u{2192}", action: "right"),
-            Key(label: "Enter", action: "enter", weight: 1.8),
-        ]
+    private func functionKeys(_ range: ClosedRange<Int>) -> [Key] {
+        return range.map { Key(label: "F\($0)", pf: $0) }
+    }
+
+    /// The bottom row of the letters and the symbols: with an Fn key on the kind that has the
+    /// function keys.
+    private func bottomRow() -> [Key] {
+        var keys: [Key] = [Key(label: page == .letters ? "#+=" : "ABC", special: .layer, weight: 1.5)]
+        if kind == .function {
+            keys.append(Key(label: "Fn", special: .fn, weight: 1.3))
+        }
+        keys.append(Key(label: "\u{2190}", action: "left"))
+        keys.append(Key(label: "\u{2191}", action: "up"))
+        keys.append(Key(label: "space", special: .space, weight: kind == .function ? 2.6 : 3.5))
+        keys.append(Key(label: "\u{2193}", action: "down"))
+        keys.append(Key(label: "\u{2192}", action: "right"))
+        keys.append(Key(label: "Enter", action: "enter", weight: 1.8))
+        return keys
+    }
+
+    private func keyRows() -> [[Key]] {
         let backspace = Key(label: "\u{232B}", special: .backspace, weight: 1.5)
         switch page {
         case .letters:
@@ -81,7 +105,7 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
                 chars("qwertyuiop"),
                 [Key.gap(0.5)] + chars("asdfghjkl") + [Key.gap(0.5)],
                 [Key(label: shiftLabel, special: .shift, weight: 1.5)] + chars("zxcvbnm") + [backspace],
-                bottom,
+                bottomRow(),
             ]
         case .symbols:
             return [
@@ -90,7 +114,40 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
                 chars(";:'\",./?<>"),
                 // The last three are host characters a US keyboard has no key for.
                 [Key.gap(1.5)] + chars("`~\u{00AC}\u{00A2}\u{00A6}") + [Key.gap(2)] + [backspace],
-                bottom,
+                bottomRow(),
+            ]
+        case .functions:
+            // F1 to F12, then F13 to F24, as on a 5250 keyboard: two rows of twelve where
+            // there is the width for it, four rows of six on an iPhone.
+            let back = Key(label: "ABC", special: .abc, weight: 1.5)
+            let enter = Key(label: "Enter", action: "enter", weight: 1.8)
+            if pad {
+                return [
+                    functionKeys(1...12),
+                    functionKeys(13...24),
+                    [
+                        Key(label: "Tab", action: "tab"), Key(label: "BkTab", action: "backtab"),
+                        Key(label: "FldExit", action: "fieldExit"), Key(label: "Reset", action: "reset"),
+                        Key(label: "Attn", action: "attn"), Key(label: "SysRq", action: "sysreq"),
+                        Key(label: "Help", action: "help"), Key(label: "PgUp", action: "pageUp"),
+                        Key(label: "PgDn", action: "pageDown"),
+                    ],
+                    [
+                        back, Key(label: "\u{2190}", action: "left"), Key(label: "\u{2191}", action: "up"),
+                        Key(label: "\u{2193}", action: "down"), Key(label: "\u{2192}", action: "right"), enter,
+                    ],
+                ]
+            }
+            return [
+                functionKeys(1...6),
+                functionKeys(7...12),
+                functionKeys(13...18),
+                functionKeys(19...24),
+                [
+                    back, Key(label: "Tab", action: "tab"), Key(label: "FldExit", action: "fieldExit", weight: 1.4),
+                    Key(label: "Reset", action: "reset"), Key(label: "PgUp", action: "pageUp"),
+                    Key(label: "PgDn", action: "pageDown"), enter,
+                ],
             ]
         }
     }
@@ -100,7 +157,7 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
             rows.removeArrangedSubview(view)
             view.removeFromSuperview()
         }
-        for keys in layout() {
+        for keys in keyRows() {
             let row = UIStackView()
             row.axis = .horizontal
             row.spacing = 5
@@ -130,13 +187,21 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
         }
         button.setTitle(title, for: .normal)
         let plain = key.output != nil || key.special == .space
-        button.titleLabel?.font = UIFont.systemFont(ofSize: plain ? 21 : 16, weight: .regular)
+        let function = key.pf != nil
+        button.titleLabel?.font = UIFont.systemFont(ofSize: plain ? 21 : (function ? 18 : 16), weight: function ? .medium : .regular)
         button.titleLabel?.adjustsFontSizeToFitWidth = true
+        button.titleLabel?.minimumScaleFactor = 0.6
         button.setTitleColor(.white, for: .normal)
         let active = key.special == .shift && shift != .off
-        button.backgroundColor = active ? UIColor(white: 0.62, alpha: 1) : UIColor(white: plain ? 0.36 : 0.22, alpha: 1)
+        button.backgroundColor = active ? UIColor(white: 0.62, alpha: 1) : UIColor(white: plain || function ? 0.36 : 0.22, alpha: 1)
         button.layer.cornerRadius = 6
-        button.accessibilityLabel = key.special == .backspace ? "Delete" : (key.special == .shift ? "Shift" : key.label)
+        switch key.special {
+        case .backspace: button.accessibilityLabel = "Delete"
+        case .shift: button.accessibilityLabel = "Shift"
+        case .fn: button.accessibilityLabel = "Function keys"
+        case .abc: button.accessibilityLabel = "Letters"
+        default: button.accessibilityLabel = key.label
+        }
 
         if key.special == .backspace {
             // Held down, the key repeats.
@@ -151,6 +216,20 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
         return button
     }
 
+    /// The function keys come in from the right and leave to the right: the letters are
+    /// pushed aside, as the Fn key asks.
+    private func slide(to next: Page) {
+        let forward = next == .functions
+        page = next
+        let move = CATransition()
+        move.type = .push
+        move.subtype = forward ? .fromRight : .fromLeft
+        move.duration = 0.22
+        move.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        rows.layer.add(move, forKey: "page")
+        rebuild()
+    }
+
     // MARK: keys
 
     private func tap(_ key: Key) {
@@ -163,6 +242,10 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
                 shift = .off
                 rebuild()
             }
+            return
+        }
+        if let number = key.pf {
+            onPF?(number)
             return
         }
         if let action = key.action {
@@ -183,6 +266,10 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
         case .layer:
             page = page == .letters ? .symbols : .letters
             rebuild()
+        case .fn:
+            slide(to: .functions)
+        case .abc:
+            slide(to: .letters)
         default:
             break
         }

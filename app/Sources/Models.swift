@@ -46,11 +46,42 @@ enum CursorStyle: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// The keyboards to choose from (Settings > Keyboard).
+enum KeyboardLayout: String, Codable, CaseIterable, Identifiable {
+    /// The keyboard of iOS, in the language of the device.
+    case system
+    /// The app's own: letters, a number row and the arrow keys.
+    case classic
+    /// The app's own with an Fn key that slides the letters aside for F1 to F24.
+    case function
+
+    var id: String { return rawValue }
+
+    var title: String {
+        switch self {
+        case .system: return "Keyboard of iOS"
+        case .classic: return "TN5250"
+        case .function: return "TN5250 with function keys"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .system: return "The keyboard you know, in your language. The function keys are in the key bar."
+        case .classic: return "English (US) with a number row and arrow keys. No autocorrect, no suggestions."
+        case .function: return "The same, with an Fn key: it slides the letters aside for F1 to F24, and ABC brings them back."
+        }
+    }
+}
+
 /// How a session looks and feels. The defaults hold one of these; every connection has its own.
 struct StyleSettings: Codable, Equatable {
     var theme = ScreenTheme.classic
     var cursor = CursorStyle.block
     var boldText = false
+    /// The characters are widened so the screen reaches from edge to edge, where it would
+    /// otherwise stand in the middle with empty space beside it. On by default on an iPhone.
+    var fillWidth = UIDevice.current.userInterfaceIdiom == .phone
     var showFunctionKeys = true
     var haptics = true
     /// A tap on a menu option or a function key label acts on it.
@@ -70,7 +101,7 @@ struct StyleSettings: Codable, Equatable {
     init() {}
 
     enum CodingKeys: String, CodingKey {
-        case theme, cursor, boldText, showFunctionKeys, haptics, hotspots, sourceColors
+        case theme, cursor, boldText, fillWidth, showFunctionKeys, haptics, hotspots, sourceColors
         case scanAfter, scanContinuous, scanUPC12, customColors
     }
 
@@ -81,6 +112,7 @@ struct StyleSettings: Codable, Equatable {
         theme = try c.decodeIfPresent(ScreenTheme.self, forKey: .theme) ?? .classic
         cursor = try c.decodeIfPresent(CursorStyle.self, forKey: .cursor) ?? .block
         boldText = try c.decodeIfPresent(Bool.self, forKey: .boldText) ?? false
+        fillWidth = try c.decodeIfPresent(Bool.self, forKey: .fillWidth) ?? (UIDevice.current.userInterfaceIdiom == .phone)
         showFunctionKeys = try c.decodeIfPresent(Bool.self, forKey: .showFunctionKeys) ?? true
         haptics = try c.decodeIfPresent(Bool.self, forKey: .haptics) ?? true
         hotspots = try c.decodeIfPresent(Bool.self, forKey: .hotspots) ?? true
@@ -353,8 +385,8 @@ final class AppStore: ObservableObject {
     @Published var demoDone = false { didSet { save() } }
     /// Ask for Face ID, Touch ID or the device passcode before a saved password is used.
     @Published var confirmBeforePassword = true { didSet { save() } }
-    /// The app's own compact keyboard instead of the keyboard of iOS.
-    @Published var ownKeyboard = false { didSet { save() } }
+    /// The keyboard of iOS, or one of the app's own.
+    @Published var keyboardLayout = KeyboardLayout.system { didSet { save() } }
     /// A session whose connection ended while the app was in the background is connected
     /// again when the app comes back.
     @Published var reconnectOnReturn = true { didSet { save() } }
@@ -375,7 +407,9 @@ final class AppStore: ObservableObject {
         var introSeen: Bool?
         var demoDone: Bool?
         var confirmBeforePassword: Bool?
+        /// Builds before 0.16.0 knew one own keyboard, on or off; still written for them.
         var ownKeyboard: Bool?
+        var keyboardLayout: KeyboardLayout?
         var haptics: Bool?
         var reconnectOnReturn: Bool?
         var keepAwake: Bool?
@@ -402,7 +436,7 @@ final class AppStore: ObservableObject {
         introSeen = saved.introSeen ?? (saved.onboarded ?? false)
         demoDone = saved.demoDone ?? false
         confirmBeforePassword = saved.confirmBeforePassword ?? true
-        ownKeyboard = saved.ownKeyboard ?? false
+        keyboardLayout = saved.keyboardLayout ?? ((saved.ownKeyboard ?? false) ? .classic : .system)
         haptics = saved.haptics ?? true
         reconnectOnReturn = saved.reconnectOnReturn ?? true
         keepAwake = saved.keepAwake ?? false
@@ -413,7 +447,8 @@ final class AppStore: ObservableObject {
     private func save() {
         if ephemeral || loading { return }
         let saved = Saved(connections: connections, defaults: defaults, onboarded: onboarded,
-                          introSeen: introSeen, demoDone: demoDone, confirmBeforePassword: confirmBeforePassword, ownKeyboard: ownKeyboard,
+                          introSeen: introSeen, demoDone: demoDone, confirmBeforePassword: confirmBeforePassword,
+                          ownKeyboard: keyboardLayout != .system, keyboardLayout: keyboardLayout,
                           haptics: haptics, reconnectOnReturn: reconnectOnReturn, keepAwake: keepAwake)
         if let data = try? JSONEncoder().encode(saved) {
             UserDefaults.standard.set(data, forKey: AppStore.key)
