@@ -452,6 +452,7 @@ struct SessionView: View {
     /// but the keyboard and the key bar belong to the other one until it is tapped.
     var front = true
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.verticalSizeClass) private var heightClass
     @State private var showKeyboard = true
     @State private var showScanner = false
     @State private var finding = false
@@ -515,7 +516,10 @@ struct SessionView: View {
             }
             .background(Color(uiColor: Palette.of(model.profile.style).background))
             .opacity(front ? 1 : 0.78)
-            StatusBar(model: model)
+            // An iPhone on its side with the keyboard up has no height to spare for the status line.
+            if !(heightClass == .compact && keyboardUp) {
+                StatusBar(model: model)
+            }
             if !keyboardUp && front {
                 keyBar
             }

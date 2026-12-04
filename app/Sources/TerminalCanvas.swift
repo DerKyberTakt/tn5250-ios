@@ -75,6 +75,18 @@ final class TerminalCanvas: UIView, UIKeyInput {
     /// The screen is not shrunk below this font size only to make its height fit: with a
     /// keyboard up in landscape it scrolls and follows the cursor.
     private static let readableSize: CGFloat = 9
+    /// Follows the top of the keyboard and its key bar (the keyboard layout guide), so the
+    /// view knows how much of itself they cover.
+    private let keyboardEdge = UIView()
+
+    /// The height of the view that the keyboard and its key bar leave free. The layout
+    /// around the view normally ends above them already; where it does not (an iPhone on
+    /// its side), the screen is fitted and scrolled within what can be seen.
+    private var visibleHeight: CGFloat {
+        let edge = keyboardEdge.frame.maxY
+        if edge > 40 && edge < bounds.height { return edge }
+        return bounds.height
+    }
 
     // UITextInputTraits: a terminal wants the keys as typed.
     var autocorrectionType: UITextAutocorrectionType = .no
@@ -101,6 +113,16 @@ final class TerminalCanvas: UIView, UIKeyInput {
         let menu = UIEditMenuInteraction(delegate: self)
         addInteraction(menu)
         editMenu = menu
+        keyboardEdge.isHidden = true
+        keyboardEdge.isUserInteractionEnabled = false
+        keyboardEdge.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(keyboardEdge)
+        NSLayoutConstraint.activate([
+            keyboardEdge.leadingAnchor.constraint(equalTo: leadingAnchor),
+            keyboardEdge.widthAnchor.constraint(equalToConstant: 1),
+            keyboardEdge.heightAnchor.constraint(equalToConstant: 1),
+            keyboardEdge.bottomAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor),
+        ])
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
@@ -135,7 +157,7 @@ final class TerminalCanvas: UIView, UIKeyInput {
         let cols = CGFloat(max(state.cols, 1))
         let rows = CGFloat(max(state.rows, 1))
         let widthFit = bounds.width / cols / w10 * 10
-        let heightFit = bounds.height / rows / h10 * 10
+        let heightFit = visibleHeight / rows / h10 * 10
         // The whole screen fits the view, but a short view (a keyboard up in landscape) does
         // not shrink it below a readable size: the screen then scrolls and follows the cursor.
         let fit = max(4, min(widthFit, max(heightFit, min(widthFit, TerminalCanvas.readableSize))))
@@ -158,14 +180,14 @@ final class TerminalCanvas: UIView, UIKeyInput {
     private func overflows() -> Bool {
         if bounds.width <= 0 || bounds.height <= 0 { return false }
         let m = metrics(zoom: zoom)
-        return m.width > bounds.width + 0.5 || m.height > bounds.height + 0.5
+        return m.width > bounds.width + 0.5 || m.height > visibleHeight + 0.5
     }
 
     private func grid() -> Grid {
         let m = metrics(zoom: zoom)
         // A screen narrower than the view sits in the middle; a wider one starts at -pan.
         let originX = m.width <= bounds.width ? (bounds.width - m.width) / 2 : -min(max(pan.x, 0), m.width - bounds.width)
-        let originY = m.height <= bounds.height ? 0 : -min(max(pan.y, 0), m.height - bounds.height)
+        let originY = m.height <= visibleHeight ? 0 : -min(max(pan.y, 0), m.height - visibleHeight)
         return Grid(font: m.font, cellW: m.cellW, cellH: m.cellH, originX: originX, originY: originY, stretch: m.stretch)
     }
 
@@ -181,7 +203,7 @@ final class TerminalCanvas: UIView, UIKeyInput {
     private func clampPan() {
         let m = metrics(zoom: zoom)
         pan = CGPoint(x: min(max(pan.x, 0), max(0, m.width - bounds.width)),
-                      y: min(max(pan.y, 0), max(0, m.height - bounds.height)))
+                      y: min(max(pan.y, 0), max(0, m.height - visibleHeight)))
     }
 
     private func viewChanged() {
@@ -201,7 +223,7 @@ final class TerminalCanvas: UIView, UIKeyInput {
         if x < next.x { next.x = x - m.cellW }
         if x + m.cellW > next.x + bounds.width { next.x = x + 2 * m.cellW - bounds.width }
         if y < next.y { next.y = y }
-        if y + m.cellH > next.y + bounds.height { next.y = y + m.cellH - bounds.height }
+        if y + m.cellH > next.y + visibleHeight { next.y = y + m.cellH - visibleHeight }
         pan = next
         clampPan()
         if notify { onViewChange?(zoom, pan) }
@@ -245,6 +267,20 @@ final class TerminalCanvas: UIView, UIKeyInput {
         // A keyboard that came up made the view shorter: the cursor's row stays in sight.
         revealCursor(notify: false)
         clampPan()
+        setNeedsDisplay()
+        // An iPhone turned on its side or back: the app's keyboard for that position.
+        if let board = ownKeyboard, board.short != TerminalKeyboard.onItsSide {
+            DispatchQueue.main.async { [weak self] in self?.matchKeyboard() }
+        }
+    }
+
+    private func matchKeyboard() {
+        guard let board = ownKeyboard, board.short != TerminalKeyboard.onItsSide else { return }
+        let next = TerminalKeyboard(kind: board.kind)
+        next.target = self
+        next.onAction = board.onAction
+        next.onPF = board.onPF
+        ownKeyboard = next
     }
 
     // MARK: drawing

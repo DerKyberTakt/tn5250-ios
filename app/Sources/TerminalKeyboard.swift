@@ -14,6 +14,14 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
     var onPF: ((Int) -> Void)?
     /// Which of the app's keyboards this is (never `.system`).
     let kind: KeyboardLayout
+    /// Made for an iPhone on its side: lower, so the screen keeps some rows.
+    let short: Bool
+
+    /// An iPhone held on its side.
+    static var onItsSide: Bool {
+        let screen = UIScreen.main.bounds
+        return UIDevice.current.userInterfaceIdiom == .phone && screen.width > screen.height
+    }
 
     private enum Page { case letters, symbols, functions }
     private enum Shift { case off, once, locked }
@@ -43,12 +51,14 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
     init(kind: KeyboardLayout = .classic) {
         self.kind = kind
         let tall = UIDevice.current.userInterfaceIdiom == .pad
-        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: tall ? 286 : 256), inputViewStyle: .keyboard)
+        let side = TerminalKeyboard.onItsSide
+        short = side
+        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: tall ? 286 : (side ? 184 : 256)), inputViewStyle: .keyboard)
         autoresizingMask = [.flexibleWidth]
         allowsSelfSizing = false
         clipsToBounds = true
         rows.axis = .vertical
-        rows.spacing = pad ? 8 : 6
+        rows.spacing = pad ? 8 : (short ? 4 : 6)
         rows.distribution = .fillEqually
         rows.translatesAutoresizingMaskIntoConstraints = false
         addSubview(rows)
@@ -190,7 +200,7 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
         let function = key.pf != nil
         // A word on a narrow key (the last row of the function keys on an iPhone) is smaller.
         let word: CGFloat = !pad && page == .functions && key.label.count > 3 ? 13 : 16
-        button.titleLabel?.font = UIFont.systemFont(ofSize: plain ? 21 : (function ? 18 : word), weight: function ? .medium : .regular)
+        button.titleLabel?.font = UIFont.systemFont(ofSize: plain ? (short ? 18 : 21) : (function ? (short ? 16 : 18) : word), weight: function ? .medium : .regular)
         button.titleLabel?.adjustsFontSizeToFitWidth = true
         button.titleLabel?.minimumScaleFactor = 0.6
         button.setTitleColor(.white, for: .normal)
