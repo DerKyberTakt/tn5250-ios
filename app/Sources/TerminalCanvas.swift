@@ -45,7 +45,13 @@ final class TerminalCanvas: UIView, UIKeyInput {
     /// The app's own keyboard; nil = the keyboard of iOS.
     var ownKeyboard: TerminalKeyboard? {
         didSet {
-            if ownKeyboard !== oldValue { reloadInputViews() }
+            if ownKeyboard !== oldValue {
+                reloadInputViews()
+                // The keyboard that was replaced gives up its keys once it has left the screen.
+                if let old = oldValue {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { old.retire() }
+                }
+            }
         }
     }
     override var inputView: UIView? { return ownKeyboard }
@@ -72,7 +78,7 @@ final class TerminalCanvas: UIView, UIKeyInput {
         board.target = self
         board.onAction = { [weak self] action in self?.onAction?(action) }
         board.onPF = { [weak self] number in self?.onPF?(number) }
-        board.onResize = { [weak self] in self?.reloadInputViews() }
+        board.onReplace = { [weak self] next in self?.ownKeyboard = next }
         return board
     }
 
@@ -337,7 +343,7 @@ final class TerminalCanvas: UIView, UIKeyInput {
 
     private func matchKeyboard() {
         guard let board = ownKeyboard, keyboardFits == false else { return }
-        board.fit(shape: keyboardShape, inset: keyboardInset)
+        ownKeyboard = board.copy(shape: keyboardShape, inset: keyboardInset)
     }
 
     // MARK: drawing

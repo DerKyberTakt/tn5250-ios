@@ -20,7 +20,8 @@ struct LensLogo: View {
 
     private static let totalSeconds: Double = 2.6
     private static let pauseSeconds: Double = 1.2
-    private static let rowCount = 28
+    /// Enough rows that the name under the symbol can be read.
+    private static let rowCount = 40
     private static let ramp: [Character] = Array(" .:-=+*#%@")
 
     init(symbol: String = "5250", wordmark: String = "TN5250", loop: Bool = false) {
@@ -309,8 +310,8 @@ private struct LensRaster {
         UIGraphicsPushContext(ctx)
 
         // Symbol, upper part.
-        let symbolCenterY = virtualHeight * 0.38
-        var symbolSize = virtualHeight * 0.6
+        let symbolCenterY = virtualHeight * 0.33
+        var symbolSize = virtualHeight * 0.52
         var symbolAttrs = attributes(size: symbolSize, kern: 0, mono: false)
         var symbolBox = (symbol as NSString).size(withAttributes: symbolAttrs)
         let symbolMaxWidth = virtualWidth * 0.78
@@ -324,11 +325,11 @@ private struct LensRaster {
                                   withAttributes: symbolAttrs)
 
         // Wordmark, lower part.
-        let wordCenterY = virtualHeight * 0.82
-        var wordSize = virtualHeight * 0.2
+        let wordCenterY = virtualHeight * 0.80
+        var wordSize = virtualHeight * 0.30
         var wordAttrs = attributes(size: wordSize, kern: wordSize * 0.12, mono: true)
         var wordBox = (wordmark as NSString).size(withAttributes: wordAttrs)
-        let wordMaxWidth = virtualWidth * 0.6
+        let wordMaxWidth = virtualWidth * 0.86
         if wordBox.width > wordMaxWidth && wordBox.width > 0 {
             wordSize = wordSize * wordMaxWidth / wordBox.width
             wordAttrs = attributes(size: wordSize, kern: wordSize * 0.12, mono: true)
