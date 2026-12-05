@@ -307,6 +307,9 @@ final class SessionManager: ObservableObject {
     @Published var splitID: UUID?
     /// The home screen is in front although sessions are open.
     @Published var showingHome = true
+    /// The session in front has little height and a keyboard on the screen (an iPhone on its
+    /// side): the tabs of the sessions step aside until the keyboard is hidden.
+    @Published var tight = false
 
     var active: TerminalModel? {
         return sessions.first { $0.id == activeID } ?? sessions.first

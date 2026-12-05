@@ -41,14 +41,20 @@ final class LayoutTests: XCTestCase {
 
     func testKeyboards() {
         for kind in ["system", "classic", "function"] {
-            launch(keyboard: kind)
+            launch(keyboard: kind == "function" ? "fn" : kind)
             check(kind + "-up")
             turn(.landscapeLeft)
             check(kind + "-side-up")
             if kind == "function" {
+                // On its side Fn turns the number row into the two rows of function keys.
                 tap("kb-Fn")
-                check(kind + "-side-fnpage")
-                tap("kb-ABC")
+                check(kind + "-side-fnrows")
+                tap("kb-Fn")
+            } else {
+                // The Fn switch of the bar: F1 to F24 in the row.
+                tap("bar-Fn", optional: true)
+                check(kind + "-side-bar-fn")
+                tap("bar-Fn", optional: true)
             }
             tap("bar-Hide kbd")
             check(kind + "-side-hidden", keyboard: false)
@@ -118,13 +124,16 @@ final class LayoutTests: XCTestCase {
         Thread.sleep(forTimeInterval: 2.5)
     }
 
-    private func tap(_ id: String) {
+    /// `optional`: a key that only some layouts have (the Fn switch of a bar in one row).
+    private func tap(_ id: String, optional: Bool = false) {
         let element = app.buttons[id].firstMatch
-        if element.waitForExistence(timeout: 4) && element.isHittable {
-            element.tap()
-        } else {
+        if element.waitForExistence(timeout: optional ? 1.5 : 4) {
+            // By its place on the screen: a key above a keyboard is not always reported as
+            // one that can be hit, although it can.
+            element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+        } else if !optional {
             let line = String(format: "%@ after state %02d: %@ cannot be tapped (%@)", device, count, id,
-                              element.exists ? "covered or out of sight" : "not there")
+                              "not there")
             problems.append(line)
             lines.append("    ! " + line)
         }
@@ -192,13 +201,6 @@ final class LayoutTests: XCTestCase {
             }
         }
         let screen = tree.frame
-        // The keyboard of iOS may stand outside the app's own tree.
-        if keyboard && own.isEmpty && system.isEmpty {
-            for letter in ["q", "p", "a", "l"] {
-                let key = app.keys[letter].firstMatch
-                if key.exists { system.append(key.frame) }
-            }
-        }
         guard let view = terminal else {
             lines.append(name + " no terminal")
             found.append("the 5250 screen is not there")
@@ -216,8 +218,14 @@ final class LayoutTests: XCTestCase {
         let rowTops = Set(shownBar.map { ($0.frame.minY / 4).rounded() })
         let barTop = shownBar.map { $0.frame.minY }.min()
         let barBottom = shownBar.map { $0.frame.maxY }.max()
-        let keyFrames = own.isEmpty ? system : own.map { $0.frame }
-        let keyboardTop = keyFrames.map { $0.minY }.min()
+        // Where the keyboard starts: the app tells (the system's keyboard guide, and the keys
+        // of its own keyboard). The frames of the keys themselves are not to be trusted on a
+        // device on its side.
+        let guide = number(info["guide"])
+        let keysBox = (info["keys"] ?? "").split(separator: ",").map { CGFloat(Double($0) ?? 0) }
+        let ownKeys = keysBox.count == 4 && keysBox[2] > 0 ? CGRect(x: keysBox[0], y: keysBox[1], width: keysBox[2], height: keysBox[3]) : nil
+        let keyboardThere = !own.isEmpty || !system.isEmpty
+        let keyboardTop: CGFloat? = keyboardThere && guide > 0 && guide < screen.height - 60 ? guide : nil
 
         if shownBar.isEmpty {
             found.append("no key bar")
@@ -231,9 +239,10 @@ final class LayoutTests: XCTestCase {
         } else if let first = shownBar.min(by: { $0.frame.minX < $1.frame.minX }), first.frame.minX < safeLeft - 1 {
             found.append(String(format: "the first key of the bar (%@) starts at %.0f, the safe area at %.0f", first.id, Double(first.frame.minX), Double(safeLeft)))
         }
-        let outside = own.filter { $0.frame.minX < safeLeft - 1 || $0.frame.maxX > screen.width - safeRight + 1 }
-        if !outside.isEmpty {
-            found.append("keys of the keyboard outside the safe area: " + outside.map { $0.id }.joined(separator: " "))
+        // (The Fn key of a keyboard on its side stands in the margin on purpose.)
+        if let box = ownKeys, box.minX < safeLeft - 1 || box.maxX > screen.width - safeRight + 1 {
+            found.append(String(format: "the keys of the keyboard reach from %.0f to %.0f, the safe area from %.0f to %.0f",
+                                Double(box.minX), Double(box.maxX), Double(safeLeft), Double(screen.width - safeRight)))
         }
         // 2. No key of the bar under the keyboard.
         if keyboard {
@@ -260,15 +269,17 @@ final class LayoutTests: XCTestCase {
         }
         if keyboard, let bottom = barBottom, let top = keyboardTop {
             below = top - bottom
-            if below > allowedBelow {
+            if below < -1 {
+                found.append(String(format: "the key bar reaches %.0f pt under the keyboard", Double(-below)))
+            } else if below > allowedBelow {
                 found.append(String(format: "an empty band of %.0f pt between the key bar and the keyboard", Double(below)))
             }
         }
         let keyboardHeight = keyboardTop.map { screen.height - $0 } ?? 0
-        lines.append(String(format: "%@ %.0fx%.0f rows=%@/%@ cell=%@x%@ stretch=%@ screen=%.0f..%.0f bar=%.0f..%.0f (%d rows of keys) keyboard-from=%.0f (%.0f pt) gap-above=%.0f gap-below=%.0f safe=%@",
+        lines.append(String(format: "%@ %.0fx%.0f rows=%@/%@ cell=%@x%@ stretch=%@ screen=%.0f..%.0f bar=%.0f..%.0f (%d rows of keys) keyboard-from=%.0f (%.0f pt) gap-above=%.0f gap-below=%.0f safe=%@ keys=%@",
                             name, Double(screen.width), Double(screen.height), info["rows"] ?? "?", info["of"] ?? "?",
                             info["cellW"] ?? "?", info["cellH"] ?? "?", info["stretch"] ?? "?",
                             Double(view.frame.minY), Double(screenBottom), Double(barTop ?? 0), Double(barBottom ?? 0), rowTops.count,
-                            Double(keyboardTop ?? 0), Double(keyboardHeight), Double(above), Double(below), info["safe"] ?? "?"))
+                            Double(keyboardTop ?? 0), Double(keyboardHeight), Double(above), Double(below), info["safe"] ?? "?", info["keys"] ?? "-"))
     }
 }

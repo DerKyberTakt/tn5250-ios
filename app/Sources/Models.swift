@@ -413,6 +413,8 @@ final class AppStore: ObservableObject {
         var haptics: Bool?
         var reconnectOnReturn: Bool?
         var keepAwake: Bool?
+        /// The connections are stored in the order the home screen shows them (0.17.0).
+        var ordered: Bool?
     }
 
     private static let key = "store.v1"
@@ -430,6 +432,9 @@ final class AppStore: ObservableObject {
               let saved = try? JSONDecoder().decode(Saved.self, from: data) else { return }
         loading = true
         connections = saved.connections ?? []
+        // Builds before 0.17.0 showed the last used first, then by name: that order is kept
+        // once, from then on a connection stays where it is put.
+        if !(saved.ordered ?? false) { connections = AppStore.formerOrder(connections) }
         defaults = saved.defaults ?? ProfileDefaults()
         onboarded = saved.onboarded ?? false
         // Whoever set the app up before the introduction existed is not held up by it.
@@ -449,15 +454,16 @@ final class AppStore: ObservableObject {
         let saved = Saved(connections: connections, defaults: defaults, onboarded: onboarded,
                           introSeen: introSeen, demoDone: demoDone, confirmBeforePassword: confirmBeforePassword,
                           ownKeyboard: keyboardLayout != .system, keyboardLayout: keyboardLayout,
-                          haptics: haptics, reconnectOnReturn: reconnectOnReturn, keepAwake: keepAwake)
+                          haptics: haptics, reconnectOnReturn: reconnectOnReturn, keepAwake: keepAwake,
+                          ordered: true)
         if let data = try? JSONEncoder().encode(saved) {
             UserDefaults.standard.set(data, forKey: AppStore.key)
         }
     }
 
-    /// Connections in the order the home screen shows them: last used first, then by name.
-    var sortedConnections: [ConnectionProfile] {
-        return connections.sorted { a, b in
+    /// The order of the home screen before 0.17.0: last used first, then by name.
+    private static func formerOrder(_ list: [ConnectionProfile]) -> [ConnectionProfile] {
+        return list.sorted { a, b in
             switch (a.lastUsed, b.lastUsed) {
             case let (x?, y?): return x > y
             case (_?, nil): return true
@@ -465,6 +471,17 @@ final class AppStore: ObservableObject {
             default: return a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
             }
         }
+    }
+
+    /// Puts a connection where another one stands (a row of the home screen dragged over
+    /// another). The order of the list is the order on the screen; a new connection is last.
+    func move(_ id: UUID, onto target: UUID) {
+        guard id != target, let from = connections.firstIndex(where: { $0.id == id }),
+              let to = connections.firstIndex(where: { $0.id == target }) else { return }
+        var list = connections
+        let item = list.remove(at: from)
+        list.insert(item, at: to)
+        connections = list
     }
 
     func upsert(_ profile: ConnectionProfile) {

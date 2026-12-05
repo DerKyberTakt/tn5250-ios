@@ -29,6 +29,9 @@ enum ScreenPainter {
         let bounds = CGSize(width: max(1, width), height: max(1, (cellH * CGFloat(rows)).rounded(.up)))
         let format = UIGraphicsImageRendererFormat.preferred()
         format.opaque = true
+        // Small characters on a card that is scaled and turned: three pixels a point also
+        // where the display has two (an iPad), or the picture looks coarse.
+        format.scale = max(format.scale, 3)
         return UIGraphicsImageRenderer(size: bounds, format: format).image { context in
             let ctx = context.cgContext
             ctx.setFillColor(palette.background.cgColor)
@@ -140,6 +143,9 @@ struct SessionCard: View {
         .onAppear(perform: draw)
         .onChange(of: model.screen.cells) { _ in draw() }
         .onChange(of: model.profile.style) { _ in draw() }
+        // The card got another width (the device was turned, the window resized): a picture
+        // made for the old one would be stretched.
+        .onChange(of: width) { _ in draw() }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: "Session " + model.letter + ", " + model.title + ", " + link.word))
         .accessibilityAddTraits(.isButton)

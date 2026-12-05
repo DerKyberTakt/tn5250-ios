@@ -236,7 +236,9 @@ struct SessionContainer: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SessionTabs()
+            if !sessions.tight {
+                SessionTabs()
+            }
             if pair.count == 2 {
                 HStack(spacing: 2) {
                     ForEach(pair) { model in
@@ -468,10 +470,9 @@ struct SessionView: View {
             && sessions.tool == nil && sessions.toolRequest == nil
     }
 
-    /// A wide screen (an iPad that is not shared with another app) has the key bar as a
-    /// panel: the function keys in two rows of twelve, nothing to scroll.
-    private var panel: Bool {
-        return sizeClass == .regular
+    /// The keyboard on the screen is the app's own with function keys (no keyboard attached).
+    private var ownFunctionKeys: Bool {
+        return store.keyboardLayout == .function && keyboardUp && GCKeyboard.coalesced == nil
     }
 
     /// The bar carries F1 to F24 unless the connection hides them, or the keyboard with
@@ -479,12 +480,18 @@ struct SessionView: View {
     /// keyboard on screen, so the bar keeps them.
     private var barFunctionKeys: Bool {
         if !model.profile.style.showFunctionKeys { return false }
-        return !(store.keyboardLayout == .function && keyboardUp && GCKeyboard.coalesced == nil)
+        return !ownFunctionKeys
+    }
+
+    /// An iPhone on its side with a keyboard on the screen: every row counts, so the status
+    /// line and the tabs of the sessions step aside until the keyboard is hidden.
+    private var tight: Bool {
+        return heightClass == .compact && keyboardUp && GCKeyboard.coalesced == nil
     }
 
     private var keyBar: some View {
         KeyBar(model: model, showKeyboard: $showKeyboard, onScan: { showScanner = true }, onFind: openFind,
-               panel: panel, functionKeys: barFunctionKeys)
+               functionKeys: barFunctionKeys)
             .environmentObject(store)
             .environmentObject(sessions)
     }
@@ -502,10 +509,7 @@ struct SessionView: View {
                 findBar
             }
             ZStack {
-                // With the keyboard up, the key bar rides on top of it (the system places
-                // it there in every orientation); without it, the bar is at the bottom.
-                TerminalView(model: model, showKeyboard: keyboardUp, accessory: AnyView(keyBar),
-                             accessoryHeight: KeyBar.height(panel: panel, functionKeys: barFunctionKeys),
+                TerminalView(model: model, showKeyboard: keyboardUp,
                              keyboard: store.keyboardLayout,
                              find: finding ? findText : "", findIndex: findIndex,
                              onFindCount: { count in findCount = count },
@@ -519,13 +523,23 @@ struct SessionView: View {
             }
             .background(Color(uiColor: Palette.of(model.profile.style).background))
             .opacity(front ? 1 : 0.78)
-            // An iPhone on its side with the keyboard up has no height to spare for the status line.
-            if !(heightClass == .compact && keyboardUp) {
+            if !tight {
                 StatusBar(model: model)
             }
-            if !keyboardUp && front {
+            // The key bar is part of the session: the layout ends above the keyboard, so the
+            // bar stands on top of it, or at the bottom when the keyboard is hidden.
+            if front {
                 keyBar
             }
+        }
+        .onAppear {
+            if front { sessions.tight = tight }
+        }
+        .onChange(of: tight) { now in
+            if front { sessions.tight = now }
+        }
+        .onDisappear {
+            if front { sessions.tight = false }
         }
         .sheet(isPresented: $showScanner) {
             ScannerSheet(model: model)
@@ -687,6 +701,10 @@ struct StatusBar: View {
     }
 }
 
+/// The keys a 5250 needs and a keyboard for letters does not have. Where two rows of twelve
+/// fit and there is height for them (an iPad), a panel: F1 to F12, F13 to F24 and one row of
+/// the other keys, every key in sight. Otherwise one row: the keyboard key and the Fn switch
+/// stay put, the rest scrolls; Fn changes the row between the other keys and F1 to F24.
 struct KeyBar: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var sessions: SessionManager
@@ -694,11 +712,11 @@ struct KeyBar: View {
     @Binding var showKeyboard: Bool
     var onScan: () -> Void = {}
     var onFind: () -> Void = {}
-    /// A wide screen: a panel with the function keys in two rows of twelve and one row of
-    /// the other keys, every key in sight. Otherwise one row that scrolls sideways.
-    var panel = false
     /// F1 to F24 are in the bar (the session decides: see SessionView.barFunctionKeys).
     var functionKeys = true
+    @Environment(\.verticalSizeClass) private var heightClass
+    /// The row shows F1 to F24 instead of the other keys.
+    @State private var showF = false
 
     private let actions: [(String, String)] = [
         ("Enter", "enter"), ("Tab", "tab"), ("BkTab", "backtab"), ("FldExit", "fieldExit"),
@@ -708,20 +726,27 @@ struct KeyBar: View {
 
     private static let panelKeyHeight: CGFloat = 34
     private static let panelGap: CGFloat = 5
+    /// Twelve keys side by side need this much.
+    private static let panelWidth: CGFloat = 620
 
-    /// The height the bar needs on top of the keyboard.
-    static func height(panel: Bool, functionKeys: Bool) -> CGFloat {
-        if !panel { return 50 }
-        let rows: CGFloat = functionKeys ? 3 : 1
-        return rows * panelKeyHeight + (rows - 1) * panelGap + 12
+    /// Little height: an iPhone on its side.
+    private var low: Bool {
+        return heightClass == .compact
     }
 
     var body: some View {
-        if panel {
-            panelBody
-        } else {
-            rowBody
+        Group {
+            if low {
+                rowBody
+            } else {
+                ViewThatFits(in: .horizontal) {
+                    panelBody.frame(minWidth: KeyBar.panelWidth)
+                    rowBody
+                }
+            }
         }
+        // The keys stay inside the safe area; only the colour of the bar reaches the edges.
+        .background(AppColors.bar.ignoresSafeArea(.container, edges: .horizontal))
     }
 
     private var panelBody: some View {
@@ -758,7 +783,6 @@ struct KeyBar: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .background(AppColors.bar)
     }
 
     private func panelKey(_ title: String, highlighted: Bool = false, action: @escaping () -> Void) -> some View {
@@ -778,40 +802,47 @@ struct KeyBar: View {
     }
 
     private var rowBody: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                key(showKeyboard ? "Hide kbd" : "Keyboard") { showKeyboard.toggle() }
-                if model.onSignonScreen && model.hasSavedPassword {
-                    key("Sign on", highlighted: true) { sessions.signOn(model, store: store) }
-                }
-                ForEach(actions, id: \.1) { item in
-                    if item.1 == "help" {
-                        // Find and the scanner sit to the right, before Help.
-                        key("Find", action: onFind)
-                        key("Scan", action: onScan)
-                    }
-                    key(item.0) { model.press(item.1) }
-                }
-                if functionKeys {
-                    ForEach(1...24, id: \.self) { n in
-                        key("F\(n)") { model.pressPF(n) }
-                    }
-                }
-                key("Disconnect") { model.disconnect() }
+        HStack(spacing: 6) {
+            key(showKeyboard ? "Hide kbd" : "Keyboard") { showKeyboard.toggle() }
+            if functionKeys {
+                key("Fn", highlighted: showF) { showF.toggle() }
+                    .accessibilityLabel(showF ? "Other keys" : "Function keys")
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    if showF && functionKeys {
+                        ForEach(1...24, id: \.self) { n in
+                            key("F\(n)") { model.pressPF(n) }
+                        }
+                    } else {
+                        if model.onSignonScreen && model.hasSavedPassword {
+                            key("Sign on", highlighted: true) { sessions.signOn(model, store: store) }
+                        }
+                        ForEach(actions, id: \.1) { item in
+                            if item.1 == "help" {
+                                // Find and the scanner sit to the right, before Help.
+                                key("Find", action: onFind)
+                                key("Scan", action: onScan)
+                            }
+                            key(item.0) { model.press(item.1) }
+                        }
+                        key("Disconnect") { model.disconnect() }
+                    }
+                }
+            }
         }
-        .background(AppColors.bar)
+        .padding(.horizontal, 8)
+        .padding(.vertical, low ? 4 : 6)
     }
 
     private func key(_ title: String, highlighted: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(verbatim: title)
-                .font(.system(size: 14, weight: .medium, design: .monospaced))
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .frame(minWidth: 44)
+                .font(.system(size: low ? 13 : 14, weight: .medium, design: .monospaced))
+                .lineLimit(1)
+                .padding(.horizontal, low ? 9 : 10)
+                .frame(minWidth: low ? 40 : 44)
+                .frame(height: low ? 26 : 32)
                 .background(highlighted ? AppColors.accent : Color(white: 0.22))
                 .foregroundColor(highlighted ? .black : .white)
                 .cornerRadius(6)

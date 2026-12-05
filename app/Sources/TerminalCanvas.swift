@@ -56,9 +56,25 @@ final class TerminalCanvas: UIView, UIKeyInput {
     /// at the bottom of the session and must not come up a second time on a keyboard.
     var wantsKeyboard = true
 
-    /// The key bar: the system shows it on top of the keyboard while this view has the keys.
-    var accessory: UIView?
-    override var inputAccessoryView: UIView? { return accessory }
+    /// The room the app's keyboard has here: the size classes of this view decide, not the
+    /// kind of device. A keyboard on its side is told the space under it the system keeps.
+    private var keyboardShape: TerminalKeyboard.Shape {
+        return TerminalKeyboard.Shape.of(traitCollection)
+    }
+
+    private var keyboardInset: CGFloat {
+        return keyboardShape == .side ? (window?.safeAreaInsets.bottom ?? 0) : 0
+    }
+
+    /// One of the app's keyboards for this view, as its room is now.
+    func makeKeyboard(_ kind: KeyboardLayout) -> TerminalKeyboard {
+        let board = TerminalKeyboard(kind: kind, shape: keyboardShape, inset: keyboardInset)
+        board.target = self
+        board.onAction = { [weak self] action in self?.onAction?(action) }
+        board.onPF = { [weak self] number in self?.onPF?(number) }
+        board.onReplace = { [weak self] next in self?.ownKeyboard = next }
+        return board
+    }
 
     /// Zoom and position changed by the fingers (kept by the session, so a tab keeps its view).
     var onViewChange: ((CGFloat, CGPoint) -> Void)?
@@ -195,10 +211,14 @@ final class TerminalCanvas: UIView, UIKeyInput {
         let rows = m.cellH > 0 ? Int((shown / m.cellH + 0.02).rounded(.down)) : 0
         let safe = window?.safeAreaInsets ?? .zero
         let frame = convert(bounds, to: nil)
-        return String(format: "rows=%d;of=%d;cellH=%.1f;cellW=%.1f;stretch=%.2f;visible=%.1f;top=%.1f;height=%.1f;safe=%.1f,%.1f,%.1f,%.1f",
+        // The top of the keyboard as the system's guide has it, and the keys of the app's own.
+        let guide = convert(CGPoint(x: 0, y: keyboardEdge.frame.maxY), to: nil).y
+        let keys = ownKeyboard?.keysFrame ?? .zero
+        return String(format: "rows=%d;of=%d;cellH=%.1f;cellW=%.1f;stretch=%.2f;visible=%.1f;top=%.1f;height=%.1f;safe=%.1f,%.1f,%.1f,%.1f;guide=%.1f;keys=%.1f,%.1f,%.1f,%.1f",
                       rows, state.rows, Double(m.cellH), Double(m.cellW), Double(m.stretch), Double(visibleHeight),
                       Double(frame.minY), Double(frame.height),
-                      Double(safe.left), Double(safe.top), Double(safe.right), Double(safe.bottom))
+                      Double(safe.left), Double(safe.top), Double(safe.right), Double(safe.bottom), Double(guide),
+                      Double(keys.minX), Double(keys.minY), Double(keys.width), Double(keys.height))
     }
 
     /// The screen is larger than the view: enlarged by the fingers, or too tall for a short view.
@@ -293,19 +313,21 @@ final class TerminalCanvas: UIView, UIKeyInput {
         revealCursor(notify: false)
         clampPan()
         setNeedsDisplay()
-        // An iPhone turned on its side or back: the app's keyboard for that position.
-        if let board = ownKeyboard, board.short != TerminalKeyboard.onItsSide {
+        // The room changed (the device was turned, the window resized): the app's keyboard for it.
+        if keyboardFits == false {
             DispatchQueue.main.async { [weak self] in self?.matchKeyboard() }
         }
     }
 
+    /// The app's keyboard was made for the room this view has now (nil: the keyboard of iOS).
+    private var keyboardFits: Bool? {
+        guard let board = ownKeyboard, window != nil else { return nil }
+        return board.shape == keyboardShape && abs(board.inset - keyboardInset) < 0.5
+    }
+
     private func matchKeyboard() {
-        guard let board = ownKeyboard, board.short != TerminalKeyboard.onItsSide else { return }
-        let next = TerminalKeyboard(kind: board.kind)
-        next.target = self
-        next.onAction = board.onAction
-        next.onPF = board.onPF
-        ownKeyboard = next
+        guard let board = ownKeyboard, keyboardFits == false else { return }
+        ownKeyboard = board.copy(shape: keyboardShape, inset: keyboardInset)
     }
 
     // MARK: drawing
@@ -752,10 +774,6 @@ extension TerminalCanvas: UIEditMenuInteractionDelegate {
 struct TerminalView: UIViewRepresentable {
     @ObservedObject var model: TerminalModel
     var showKeyboard: Bool
-    /// The key bar to put on top of the keyboard.
-    var accessory: AnyView?
-    /// The height of the key bar on top of the keyboard (the iPad's panel is three rows).
-    var accessoryHeight: CGFloat = 50
     /// The keyboard of iOS, or one of the app's own.
     var keyboard = KeyboardLayout.system
     /// Find on screen: the text, which match is current, and where the count goes.
@@ -766,27 +784,8 @@ struct TerminalView: UIViewRepresentable {
     var front = true
     var onFront: (() -> Void)?
 
-    final class Coordinator {
-        var host: UIHostingController<AnyView>?
-    }
-
-    func makeCoordinator() -> Coordinator {
-        return Coordinator()
-    }
-
     func makeUIView(context: Context) -> TerminalCanvas {
         let view = TerminalCanvas(frame: .zero)
-        if let accessory = accessory {
-            let host = UIHostingController(rootView: accessory)
-            host.view.frame = CGRect(x: 0, y: 0, width: 320, height: accessoryHeight)
-            host.view.autoresizingMask = [.flexibleWidth]
-            host.view.backgroundColor = UIColor(white: 0.08, alpha: 1)
-            if #available(iOS 16.4, *) {
-                host.safeAreaRegions = []
-            }
-            context.coordinator.host = host
-            view.accessory = host.view
-        }
         view.onText = { [weak model] text in model?.type(text) }
         view.onAction = { [weak model] action in model?.press(action) }
         view.onPF = { [weak model] n in model?.pressPF(n) }
@@ -807,21 +806,10 @@ struct TerminalView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: TerminalCanvas, context: Context) {
-        if let accessory = accessory {
-            context.coordinator.host?.rootView = accessory
-        }
-        if let bar = context.coordinator.host?.view, abs(bar.frame.height - accessoryHeight) > 0.5 {
-            bar.frame.size.height = accessoryHeight
-            view.reloadInputViews()
-        }
         if keyboard == .system {
             if view.ownKeyboard != nil { view.ownKeyboard = nil }
         } else if view.ownKeyboard?.kind != keyboard {
-            let board = TerminalKeyboard(kind: keyboard)
-            board.target = view
-            board.onAction = { [weak view] action in view?.onAction?(action) }
-            board.onPF = { [weak view] number in view?.onPF?(number) }
-            view.ownKeyboard = board
+            view.ownKeyboard = view.makeKeyboard(keyboard)
         }
         view.style = model.profile.style
         view.state = model.screen

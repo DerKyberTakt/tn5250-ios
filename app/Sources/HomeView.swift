@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 import UIKit
 
 /// What the connection editor is opened for.
@@ -32,8 +33,10 @@ struct HomeView: View {
     @State private var tipNote = false
     /// The links of the project are folded out of the foot of the screen.
     @State private var aboutOpen = false
-    /// The connection whose actions are folded out.
+    /// The connection that shows its back: the actions.
     @State private var expandedID: UUID?
+    /// The connection a finger is moving to another place.
+    @State private var dragging: UUID?
 
     var body: some View {
         NavigationStack {
@@ -111,15 +114,6 @@ struct HomeView: View {
                 HelpView()
                     .environmentObject(sessions)
             }
-            .confirmationDialog("Delete this connection?", isPresented: deletingShown, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) {
-                    if let profile = deleting { store.remove(profile) }
-                    deleting = nil
-                }
-                Button("Cancel", role: .cancel) { deleting = nil }
-            } message: {
-                Text(verbatim: (deleting?.title ?? "") + " and its saved password are removed from this device.")
-            }
             .alert("The tip jar is not open yet", isPresented: $tipNote) {
                 Button("OK", role: .cancel) {}
             } message: {
@@ -180,8 +174,8 @@ struct HomeView: View {
             if store.connections.isEmpty {
                 emptyState
             } else {
-                ForEach(store.sortedConnections) { profile in
-                    card(profile, width: width - 24)
+                ForEach(store.connections) { profile in
+                    card(profile)
                 }
             }
             // Until the look around was finished once; after that it lives in How it works.
@@ -189,7 +183,7 @@ struct HomeView: View {
                 demoCard
             }
         }
-        .animation(.spring(response: 0.35, dampingFraction: 0.86), value: store.connections.count)
+        .animation(.spring(response: 0.35, dampingFraction: 0.86), value: store.connections.map { $0.id })
     }
 
     /// "2 active sessions" under the heading in the top bar; nothing while no session is
@@ -200,16 +194,15 @@ struct HomeView: View {
         return active == 1 ? "1 active session" : "\(active) active sessions"
     }
 
-    private func card(_ profile: ConnectionProfile, width: CGFloat) -> some View {
+    /// One connection. Held, it is lifted and can be dragged to another place in the list;
+    /// the others make room as it passes.
+    private func card(_ profile: ConnectionProfile) -> some View {
         return ConnectionCard(
             profile: profile,
             link: link(of: profile),
             expanded: expandedID == profile.id,
-            stripWidth: width,
             toggle: {
-                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) {
-                    expandedID = expandedID == profile.id ? nil : profile.id
-                }
+                expandedID = expandedID == profile.id ? nil : profile.id
             },
             connect: { sessions.open(profile, store: store) },
             tool: { kind in sessions.openTool(kind, profile: profile, store: store) },
@@ -217,6 +210,28 @@ struct HomeView: View {
             duplicate: { store.duplicate(profile) },
             delete: { deleting = profile }
         )
+        .opacity(dragging == profile.id ? 0.45 : 1)
+        .onDrag {
+            Haptics.tap()
+            dragging = profile.id
+            expandedID = nil
+            return NSItemProvider(object: profile.id.uuidString as NSString)
+        }
+        .onDrop(of: [UTType.text], delegate: ReorderDrop(target: profile.id, dragging: $dragging, store: store))
+        // The question stands at the row it is about.
+        .confirmationDialog("Delete this connection?", isPresented: Binding(
+            get: { deleting?.id == profile.id },
+            set: { shown in
+                if !shown && deleting?.id == profile.id { deleting = nil }
+            }), titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                store.remove(profile)
+                deleting = nil
+            }
+            Button("Cancel", role: .cancel) { deleting = nil }
+        } message: {
+            Text(verbatim: profile.title + " and its saved password are removed from this device.")
+        }
     }
 
     /// The built-in demo system: a canned 5250 that needs no connection, for a first look
@@ -401,7 +416,7 @@ struct HomeView: View {
         if env["TN5250_UITEST_HELP"] != nil { showHelp = true }
         // TN5250_UITEST_EXPAND folds out the first connection (pictures in CI).
         if env["TN5250_UITEST_EXPAND"] != nil && expandedID == nil {
-            expandedID = store.sortedConnections.first?.id
+            expandedID = store.connections.first?.id
         }
         // TN5250_UITEST_EDITOR opens the New connection editor (pictures in CI).
         if env["TN5250_UITEST_EDITOR"] != nil && editor == nil {
@@ -519,18 +534,79 @@ struct WireFrame<Content: View>: View {
     }
 }
 
-/// One saved connection as a card. The ring around it says how it stands. The key at its
-/// right end folds one row of actions out underneath: Connect, Settings, Copy, SQL, IFS and
-/// Delete, each as wide as the others; the row slides sideways and springs back at its ends.
-/// On a narrow screen (iPhone) a tap on the card folds the row out too; on a wide one
-/// (iPad) a tap on the card connects.
+/// A row of the home screen dragged over another takes its place; the list follows the
+/// finger, row by row.
+struct ReorderDrop: DropDelegate {
+    let target: UUID
+    @Binding var dragging: UUID?
+    let store: AppStore
+
+    func dropEntered(info: DropInfo) {
+        guard let id = dragging, id != target else { return }
+        Haptics.tap()
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
+            store.move(id, onto: target)
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        return DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        dragging = nil
+        return true
+    }
+}
+
+/// Two faces of one card. It turns over about its long axis, as a flap of a departure
+/// board does: the front tips away and the back comes up. With Reduce Motion the faces
+/// change without the turn.
+struct Flip<Front: View, Back: View>: View, Animatable {
+    /// 0 = the front, 180 = the back.
+    private var angle: Double
+    private let plain: Bool
+    private let front: Front
+    private let back: Back
+
+    var animatableData: Double {
+        get { return angle }
+        set { angle = newValue }
+    }
+
+    init(turned: Bool, plain: Bool, @ViewBuilder front: () -> Front, @ViewBuilder back: () -> Back) {
+        self.angle = turned ? 180 : 0
+        self.plain = plain
+        self.front = front()
+        self.back = back()
+    }
+
+    var body: some View {
+        ZStack {
+            front
+                .opacity(angle < 90 ? 1 : 0)
+                .rotation3DEffect(.degrees(plain ? 0 : angle), axis: (x: 1, y: 0, z: 0), perspective: 0.35)
+                .allowsHitTesting(angle < 90)
+                .accessibilityHidden(angle >= 90)
+            back
+                .opacity(angle < 90 ? 0 : 1)
+                .rotation3DEffect(.degrees(plain ? 0 : angle - 180), axis: (x: 1, y: 0, z: 0), perspective: 0.35)
+                .allowsHitTesting(angle >= 90)
+                .accessibilityHidden(angle < 90)
+        }
+    }
+}
+
+/// One connection as a card with two faces. The front: its badge, its name and host, and a
+/// key that turns the card over. The back: Connect, Settings, Copy, SQL, IFS and Delete, each
+/// as wide as the others, all in sight. On a narrow screen (iPhone) a tap on the front turns
+/// the card too; on a wide one (iPad) a tap on the front connects.
 struct ConnectionCard: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     let profile: ConnectionProfile
     let link: LinkState
+    /// The card shows its back.
     let expanded: Bool
-    /// The width the row of actions has.
-    let stripWidth: CGFloat
     let toggle: () -> Void
     let connect: () -> Void
     let tool: (ToolKind) -> Void
@@ -539,103 +615,95 @@ struct ConnectionCard: View {
     let delete: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    /// The actions have come in (they arrive one after the other when the row folds out).
-    @State private var arrived = false
 
     private var narrow: Bool { return sizeClass == .compact }
 
-    private static let gap: CGFloat = 8
-    private static let inset: CGFloat = 12
-
-    /// Six actions fit a wide card. A narrow one shows four and the edge of the fifth, so
-    /// that the row is seen to go on.
-    private var tileWidth: CGFloat {
-        let room = stripWidth - 2 * ConnectionCard.inset
-        let all = (room - 5 * ConnectionCard.gap) / 6
-        if all >= 84 { return all.rounded(.down) }
-        return max(62, ((stripWidth - ConnectionCard.inset - 4 * ConnectionCard.gap - 26) / 4).rounded(.down))
-    }
+    private static let height: CGFloat = 60
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        return VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                summary
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        Haptics.tap()
-                        if narrow {
-                            toggle()
-                        } else {
-                            connect()
-                        }
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityLabel(Text(verbatim: (narrow ? "" : "Connect to ") + profile.title
-                                             + (link == .idle ? "" : ", " + link.word)))
-                Button {
-                    Haptics.tap()
-                    toggle()
-                } label: {
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 14, weight: .semibold))
-                        .rotationEffect(.degrees(expanded ? 180 : 0))
-                        .frame(width: 36, height: 36)
-                        .background(Color(white: expanded ? 0.30 : 0.18))
-                        .foregroundColor(Color(white: expanded ? 1 : 0.7))
-                        .cornerRadius(9)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(expanded ? "Hide the actions" : "Show the actions")
-            }
-            .padding(.leading, 12)
-            .padding(.trailing, 6)
-            .padding(.vertical, 8)
-            if expanded {
-                strip
-                    .padding(.bottom, 12)
-                    .transition(.opacity)
-            }
+        Flip(turned: expanded, plain: reduceMotion) {
+            face { front }
+        } back: {
+            face { back }
         }
-        .background(HomeStyle.plate)
-        .clipShape(shape)
-        .overlay(shape.stroke(link.color, lineWidth: link == .idle ? 1 : 2))
-        .animation(.spring(response: 0.4, dampingFraction: 0.8), value: expanded)
-        .onChange(of: expanded) { open in
-            if open {
-                // One turn later, so the tiles are in place before they come in.
-                DispatchQueue.main.async { arrived = true }
-            } else {
-                arrived = false
-            }
-        }
-        .onAppear {
-            if expanded { arrived = true }
-        }
+        .animation(.spring(response: 0.5, dampingFraction: 0.8), value: expanded)
     }
 
-    /// The actions in one row that slides sideways.
-    private var strip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: ConnectionCard.gap) {
-                tile(0, "bolt.fill", "Connect", prominent: true, color: AppColors.accent, run: connect)
-                tile(1, "wrench.and.screwdriver", "Settings", color: AppColors.accent, run: edit)
-                tile(2, "plus.square.on.square", "Copy", color: AppColors.accent, run: duplicate)
-                tile(3, ToolKind.sql.icon, "SQL", color: HomeStyle.gold) { tool(.sql) }
-                tile(4, ToolKind.files.icon, "IFS", color: HomeStyle.gold) { tool(.files) }
-                tile(5, "trash", "Delete", color: .red, run: delete)
+    /// A face of the card: the plate and the ring in the colour of how the connection stands.
+    private func face<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        return content()
+            .frame(maxWidth: .infinity)
+            .frame(height: ConnectionCard.height)
+            .background(HomeStyle.plate)
+            .clipShape(shape)
+            .overlay(shape.stroke(link.color, lineWidth: link == .idle ? 1 : 2))
+            .contentShape(shape)
+    }
+
+    private var front: some View {
+        HStack(spacing: 4) {
+            summary
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    Haptics.tap()
+                    if narrow {
+                        toggle()
+                    } else {
+                        connect()
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel(Text(verbatim: (narrow ? "" : "Connect to ") + profile.title
+                                         + (link == .idle ? "" : ", " + link.word)))
+            Button {
+                Haptics.tap()
+                toggle()
+            } label: {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(width: 36, height: 36)
+                    .background(Color(white: 0.18))
+                    .foregroundColor(Color(white: 0.7))
+                    .cornerRadius(9)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
-            .padding(.horizontal, ConnectionCard.inset)
+            .buttonStyle(.plain)
+            .accessibilityLabel("Show the actions")
+            .accessibilityIdentifier("card-turn")
         }
-        .onAppear {
-            // Belt and braces: an open row with its tiles still out brings them in.
-            if !arrived {
-                DispatchQueue.main.async { arrived = true }
+        .padding(.leading, 12)
+        .padding(.trailing, 6)
+    }
+
+    /// The actions, all in sight, and the key that turns the card back.
+    private var back: some View {
+        HStack(spacing: 6) {
+            tile("bolt.fill", "Connect", prominent: true, color: AppColors.accent, run: connect)
+            tile("wrench.and.screwdriver", "Settings", color: AppColors.accent, run: edit)
+            tile("plus.square.on.square", "Copy", color: AppColors.accent, run: duplicate)
+            tile(ToolKind.sql.icon, "SQL", color: HomeStyle.gold) { tool(.sql) }
+            tile(ToolKind.files.icon, "IFS", color: HomeStyle.gold) { tool(.files) }
+            tile("trash", "Delete", color: .red, run: delete)
+            Button {
+                Haptics.tap()
+                toggle()
+            } label: {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 30, height: 44)
+                    .background(Color(white: 0.30))
+                    .foregroundColor(.white)
+                    .cornerRadius(9)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Hide the actions")
+            .accessibilityIdentifier("card-back")
         }
+        .padding(.horizontal, 8)
     }
 
     /// The badge, the display name with its lock and key, and the host line.
@@ -680,34 +748,31 @@ struct ConnectionCard: View {
         }
     }
 
-    /// One action: an icon over its word. It comes in from the right, a moment after the
-    /// one before it.
-    private func tile(_ index: Int, _ icon: String, _ title: String, prominent: Bool = false, color: Color,
+    /// One action: an icon over its word.
+    private func tile(_ icon: String, _ title: String, prominent: Bool = false, color: Color,
                       run: @escaping () -> Void) -> some View {
         Button {
             Haptics.tap()
             run()
         } label: {
-            VStack(spacing: 4) {
+            VStack(spacing: 3) {
                 Image(systemName: icon)
-                    .font(.system(size: 17))
-                    .frame(height: 20)
+                    .font(.system(size: 15))
+                    .frame(height: 18)
                 Text(verbatim: title)
-                    .font(.caption.weight(.semibold))
+                    .font(.system(size: 10, weight: .semibold))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .minimumScaleFactor(0.7)
             }
-            .frame(width: tileWidth)
-            .padding(.vertical, 9)
+            .padding(.horizontal, 2)
+            .frame(maxWidth: .infinity)
+            .frame(height: 44)
             .background(prominent ? color : Color(white: 0.2))
             .foregroundColor(prominent ? .black : color)
             .cornerRadius(10)
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: title))
-        .opacity(arrived ? 1 : 0)
-        .offset(x: arrived || reduceMotion ? 0 : 36)
-        .animation(.spring(response: 0.42, dampingFraction: 0.74).delay(Double(index) * 0.045), value: arrived)
     }
 }
 
