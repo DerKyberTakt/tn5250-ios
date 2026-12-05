@@ -107,7 +107,9 @@ private func farthestCorner(of rect: CGRect, from point: CGPoint) -> CGFloat {
         let distance = (dx * dx + dy * dy).squareRoot()
         if distance > best { best = distance }
     }
-    return best
+    // A little more than to the corner: the screen under the circle also fills the
+    // edges of the display that lie outside the safe area.
+    return best + 120
 }
 
 /// A circle around `origin` whose radius is `progress` of the way to the farthest corner.
