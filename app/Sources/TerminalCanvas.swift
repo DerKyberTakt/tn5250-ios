@@ -212,7 +212,7 @@ final class TerminalCanvas: UIView, UIKeyInput {
         let safe = window?.safeAreaInsets ?? .zero
         let frame = convert(bounds, to: nil)
         // The top of the keyboard as the system's guide has it, and the keys of the app's own.
-        let guide = convert(CGPoint(x: 0, y: keyboardEdge.frame.maxY), to: nil).y
+        let guide = window?.keyboardLayoutGuide.layoutFrame.minY ?? 0
         let keys = ownKeyboard?.keysFrame ?? .zero
         return String(format: "rows=%d;of=%d;cellH=%.1f;cellW=%.1f;stretch=%.2f;visible=%.1f;top=%.1f;height=%.1f;safe=%.1f,%.1f,%.1f,%.1f;guide=%.1f;keys=%.1f,%.1f,%.1f,%.1f",
                       rows, state.rows, Double(m.cellH), Double(m.cellW), Double(m.stretch), Double(visibleHeight),

@@ -49,7 +49,7 @@ final class LayoutTests: XCTestCase {
                 // On its side Fn turns the number row into the two rows of function keys.
                 tap("kb-Fn")
                 check(kind + "-side-fnrows")
-                tap("kb-Fn")
+                leaveFunctionKeys()
             } else {
                 // The Fn switch of the bar: F1 to F24 in the row.
                 tap("bar-Fn", optional: true)
@@ -66,7 +66,7 @@ final class LayoutTests: XCTestCase {
             if kind == "function" {
                 tap("kb-Fn")
                 check(kind + "-fnpage")
-                tap("kb-ABC")
+                leaveFunctionKeys()
             }
             tap("bar-Hide kbd")
             check(kind + "-hidden", keyboard: false)
@@ -124,10 +124,21 @@ final class LayoutTests: XCTestCase {
         Thread.sleep(forTimeInterval: 2.5)
     }
 
+    /// Back to the letters: ABC where the function keys are a page of their own, Fn where
+    /// they took the place of the number row.
+    private func leaveFunctionKeys() {
+        if !tap("kb-ABC", optional: true) {
+            tap("kb-Fn")
+        }
+    }
+
     /// `optional`: a key that only some layouts have (the Fn switch of a bar in one row).
-    private func tap(_ id: String, optional: Bool = false) {
+    @discardableResult
+    private func tap(_ id: String, optional: Bool = false) -> Bool {
         let element = app.buttons[id].firstMatch
-        if element.waitForExistence(timeout: optional ? 1.5 : 4) {
+        let there = element.waitForExistence(timeout: optional ? 1.5 : 4)
+        defer { Thread.sleep(forTimeInterval: 1.2) }
+        if there {
             // By its place on the screen: a key above a keyboard is not always reported as
             // one that can be hit, although it can.
             element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
@@ -137,7 +148,7 @@ final class LayoutTests: XCTestCase {
             problems.append(line)
             lines.append("    ! " + line)
         }
-        Thread.sleep(forTimeInterval: 1.2)
+        return there
     }
 
     private func walk(_ node: XCUIElementSnapshot, _ visit: (XCUIElementSnapshot) -> Void) {
@@ -274,6 +285,11 @@ final class LayoutTests: XCTestCase {
             } else if below > allowedBelow {
                 found.append(String(format: "an empty band of %.0f pt between the key bar and the keyboard", Double(below)))
             }
+        }
+        // An iPhone on its side with the keyboard up: at least half of the 24 rows in sight.
+        let seen = Int(info["rows"] ?? "") ?? 0
+        if keyboard && screen.width > screen.height && screen.height < 500 && seen < 12 {
+            found.append("only \(seen) rows of the 5250 screen are in sight")
         }
         let keyboardHeight = keyboardTop.map { screen.height - $0 } ?? 0
         lines.append(String(format: "%@ %.0fx%.0f rows=%@/%@ cell=%@x%@ stretch=%@ screen=%.0f..%.0f bar=%.0f..%.0f (%d rows of keys) keyboard-from=%.0f (%.0f pt) gap-above=%.0f gap-below=%.0f safe=%@ keys=%@",

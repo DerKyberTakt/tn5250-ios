@@ -27,10 +27,15 @@ struct RootView: View {
     @State private var showCodePages = false
     @State private var showKeyboards = false
     @State private var samplePage = 37
+    /// TN5250_UITEST_MOTION=prism|breadcrumb|glass|lens|reveal shows one of the moving pieces
+    /// by itself (pictures in CI).
+    private let motionPage = ProcessInfo.processInfo.environment["TN5250_UITEST_MOTION"]
 
     var body: some View {
         Group {
-            if !sessions.sessions.isEmpty && !sessions.showingHome {
+            if let page = motionPage {
+                MotionGallery(page: page)
+            } else if !sessions.sessions.isEmpty && !sessions.showingHome {
                 SessionContainer()
             } else if !store.introSeen {
                 // The robot's introduction; "Show me around" opens the demo system.
@@ -462,6 +467,14 @@ struct SessionView: View {
     @State private var findIndex = 0
     @State private var findCount = 0
     @FocusState private var findFocused: Bool
+    /// A keyboard is attached: iOS then shows none on the screen, and the key bar keeps the
+    /// function keys.
+    @State private var hardwareKeyboard = SessionView.keyboardAttached()
+
+    /// In a test run the answer is no: the key events of the test look like a keyboard.
+    private static func keyboardAttached() -> Bool {
+        return !TerminalCanvas.testHooks && GCKeyboard.coalesced != nil
+    }
 
     /// The keyboard is wanted and the session can take keys. The find bar has the keyboard
     /// while it is open, the scanner while its sheet is up, a tool while it covers the session.
@@ -472,7 +485,7 @@ struct SessionView: View {
 
     /// The keyboard on the screen is the app's own with function keys (no keyboard attached).
     private var ownFunctionKeys: Bool {
-        return store.keyboardLayout == .function && keyboardUp && GCKeyboard.coalesced == nil
+        return store.keyboardLayout == .function && keyboardUp && !hardwareKeyboard
     }
 
     /// The bar carries F1 to F24 unless the connection hides them, or the keyboard with
@@ -486,7 +499,7 @@ struct SessionView: View {
     /// An iPhone on its side with a keyboard on the screen: every row counts, so the status
     /// line and the tabs of the sessions step aside until the keyboard is hidden.
     private var tight: Bool {
-        return heightClass == .compact && keyboardUp && GCKeyboard.coalesced == nil
+        return heightClass == .compact && keyboardUp && !hardwareKeyboard
     }
 
     private var keyBar: some View {
@@ -540,6 +553,12 @@ struct SessionView: View {
         }
         .onDisappear {
             if front { sessions.tight = false }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidConnect)) { _ in
+            hardwareKeyboard = SessionView.keyboardAttached()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .GCKeyboardDidDisconnect)) { _ in
+            hardwareKeyboard = SessionView.keyboardAttached()
         }
         .sheet(isPresented: $showScanner) {
             ScannerSheet(model: model)

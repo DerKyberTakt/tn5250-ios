@@ -43,7 +43,13 @@ struct HomeView: View {
             GeometryReader { geo in
                 layout(geo.size)
             }
-            .background(BackdropView())
+            .background(
+                ZStack {
+                    BackdropView()
+                    // The field of dots that answers every touch.
+                    TouchFieldView()
+                }
+            )
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
@@ -106,10 +112,6 @@ struct HomeView: View {
                     .environmentObject(store)
                     .environmentObject(sessions)
             }
-            .sheet(isPresented: $showSettings) {
-                SettingsView()
-                    .environmentObject(store)
-            }
             .sheet(isPresented: $showHelp) {
                 HelpView()
                     .environmentObject(sessions)
@@ -121,6 +123,13 @@ struct HomeView: View {
             }
         }
         .onAppear(perform: appeared)
+        // Settings open out of the gear: a circle grows from it until it covers the screen,
+        // and folds back into it on Done.
+        .circleReveal(isPresented: $showSettings, origin: UnitPoint(x: 0.07, y: 0.07)) {
+            SettingsView(done: { showSettings = false })
+                .environmentObject(store)
+                .background(Color.black.ignoresSafeArea())
+        }
     }
 
     // MARK: layout
@@ -414,7 +423,10 @@ struct HomeView: View {
         }
         // TN5250_UITEST_HELP opens the page that says what the keys do (pictures in CI).
         if env["TN5250_UITEST_HELP"] != nil { showHelp = true }
-        // TN5250_UITEST_EXPAND folds out the first connection (pictures in CI).
+        // TN5250_UITEST_SETTINGS opens the settings (pictures in CI; TN5250_UITEST_SETTINGS_PAGE
+        // names the page).
+        if env["TN5250_UITEST_SETTINGS"] != nil { showSettings = true }
+        // TN5250_UITEST_EXPAND turns the first connection over (pictures in CI).
         if env["TN5250_UITEST_EXPAND"] != nil && expandedID == nil {
             expandedID = store.connections.first?.id
         }
@@ -804,6 +816,8 @@ struct ConnectionEditor: View {
     @State private var deviceBase: String
     @State private var deviceLetter: Bool
     @State private var deviceDigit: Bool
+    /// The page open in the editor (nil on an iPhone while the list shows).
+    @State private var page: String? = nil
 
     init(profile: ConnectionProfile, isNew: Bool, onClose: (() -> Void)? = nil) {
         self.isNew = isNew
@@ -848,39 +862,24 @@ struct ConnectionEditor: View {
         }
     }
 
-    var body: some View {
-        NavigationStack {
-            Form {
-                if askDefaults {
-                    Section {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Label("Bring over your default style?", systemImage: "paintpalette")
-                                .font(.headline)
-                            Text("Theme, cursor, screen size and code page from your defaults.")
-                                .font(.subheadline)
-                                .foregroundColor(.secondary)
-                            HStack(spacing: 12) {
-                                Button("Yes") {
-                                    store.defaults.apply(to: &profile)
-                                    defaultsApplied = true
-                                    askDefaults = false
-                                }
-                                .buttonStyle(.borderedProminent)
-                                Button("No") {
-                                    askDefaults = false
-                                }
-                                .buttonStyle(.bordered)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                } else if defaultsApplied {
-                    Section {
-                        Label("Default style applied", systemImage: "checkmark.circle.fill")
-                            .foregroundColor(AppColors.accent)
-                    }
-                }
+    /// The pages of the editor, in the order of the side list.
+    private var pages: [SettingsPage] {
+        return [
+            SettingsPage(id: "connection", title: "Connection", icon: "network", group: "Connection"),
+            SettingsPage(id: "signon", title: "Sign-on", icon: "key", group: "Connection"),
+            SettingsPage(id: "device", title: "Device name", icon: "desktopcomputer", group: "Connection"),
+            SettingsPage(id: "screen", title: "Screen", icon: "rectangle.expand.vertical", group: "Appearance"),
+            SettingsPage(id: "look", title: "Look", icon: "paintpalette", group: "Appearance"),
+            SettingsPage(id: "scanner", title: "Barcode scanner", icon: "barcode.viewfinder", group: "Input")
+        ]
+    }
 
+    /// The form of one page. All state lives in the editor, so Save works from any page.
+    @ViewBuilder
+    private func pageView(_ page: SettingsPage) -> some View {
+        switch page.id {
+        case "connection":
+            Form {
                 Section("Connection") {
                     LabeledContent("Host") {
                         TextField("name or address", text: $profile.host)
@@ -911,6 +910,16 @@ struct ConnectionEditor: View {
                     }
                 }
 
+                if !isNew {
+                    Section {
+                        Button("Delete connection", role: .destructive) {
+                            confirmDelete = true
+                        }
+                    }
+                }
+            }
+        case "signon":
+            Form {
                 Section {
                     LabeledContent("User") {
                         TextField("user profile", text: $profile.user)
@@ -960,17 +969,9 @@ struct ConnectionEditor: View {
                 } footer: {
                     Text("Bypass sign-on fills in the sign-on screen and presses Enter. The password stays in the keychain of this device, never in iCloud.")
                 }
-
-                Section {
-                    Toggle("Wide screen (27 x 132)", isOn: $profile.wide)
-                    Toggle("Enhanced interface", isOn: $profile.enhanced)
-                    CodePagePicker(codePage: $profile.codePage)
-                } header: {
-                    Text("Screen")
-                } footer: {
-                    Text("Wide screen: programs that can use 132 columns, like SEU and PDM, show more of each line. Enhanced interface: windows, choices, push buttons and scroll bars of a program become controls to tap. Both apply from the next connection.")
-                }
-
+            }
+        case "device":
+            Form {
                 Section {
                     Toggle("Own device name", isOn: $useDevice)
                     if useDevice {
@@ -991,6 +992,50 @@ struct ConnectionEditor: View {
                 } footer: {
                     Text("Off: the system names the session (QPADEV and a number). On: your own name, at most 10 letters and digits; &USERN in the name stands for the user. With a letter or a number, each session of this connection gets its own name, and a name that is in use moves on to the next one.")
                 }
+            }
+        case "screen":
+            Form {
+                Section {
+                    Toggle("Wide screen (27 x 132)", isOn: $profile.wide)
+                    Toggle("Enhanced interface", isOn: $profile.enhanced)
+                    CodePagePicker(codePage: $profile.codePage)
+                } header: {
+                    Text("Screen")
+                } footer: {
+                    Text("Wide screen: programs that can use 132 columns, like SEU and PDM, show more of each line. Enhanced interface: windows, choices, push buttons and scroll bars of a program become controls to tap. Both apply from the next connection.")
+                }
+            }
+        case "look":
+            Form {
+                if askDefaults {
+                    Section {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label("Bring over your default style?", systemImage: "paintpalette")
+                                .font(.headline)
+                            Text("Theme, cursor, screen size and code page from your defaults.")
+                                .font(.subheadline)
+                                .foregroundColor(.secondary)
+                            HStack(spacing: 12) {
+                                Button("Yes") {
+                                    store.defaults.apply(to: &profile)
+                                    defaultsApplied = true
+                                    askDefaults = false
+                                }
+                                .buttonStyle(.borderedProminent)
+                                Button("No") {
+                                    askDefaults = false
+                                }
+                                .buttonStyle(.bordered)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    }
+                } else if defaultsApplied {
+                    Section {
+                        Label("Default style applied", systemImage: "checkmark.circle.fill")
+                            .foregroundColor(AppColors.accent)
+                    }
+                }
 
                 Section("Look") {
                     StyleFields(style: $profile.style)
@@ -1000,22 +1045,23 @@ struct ConnectionEditor: View {
                         }
                     }
                 }
-
+            }
+        default:
+            Form {
                 Section("Barcode scanner") {
                     ScanFields(style: $profile.style)
                 }
-
-                if !isNew {
-                    Section {
-                        Button("Delete connection", role: .destructive) {
-                            confirmDelete = true
-                        }
-                    }
-                }
             }
-            .navigationTitle(isNew ? "New connection" : "Edit connection")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
+        }
+    }
+
+    var body: some View {
+        SettingsColumns(
+            title: isNew ? "New connection" : "Edit connection",
+            pages: pages,
+            selection: $page,
+            detail: { page in pageView(page) },
+            toolbar: {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { close() }
                 }
@@ -1024,29 +1070,30 @@ struct ConnectionEditor: View {
                         .disabled(hostIsEmpty)
                 }
             }
-            .confirmationDialog("Delete this connection?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Delete", role: .destructive) {
-                    store.remove(profile)
-                    close()
-                }
-                Button("Cancel", role: .cancel) {}
+        )
+        .roomySheet()
+        .confirmationDialog("Delete this connection?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                store.remove(profile)
+                close()
             }
-            .alert("Change password", isPresented: $changing) {
-                SecureField("New password", text: $newPassword)
-                Button("Save") {
-                    if !newPassword.isEmpty {
-                        password = newPassword
-                        masked = true
-                        removePassword = false
-                    }
-                    newPassword = ""
+            Button("Cancel", role: .cancel) {}
+        }
+        .alert("Change password", isPresented: $changing) {
+            SecureField("New password", text: $newPassword)
+            Button("Save") {
+                if !newPassword.isEmpty {
+                    password = newPassword
+                    masked = true
+                    removePassword = false
                 }
-                Button("Cancel", role: .cancel) {
-                    newPassword = ""
-                }
-            } message: {
-                Text("What do you want to change your password to?")
+                newPassword = ""
             }
+            Button("Cancel", role: .cancel) {
+                newPassword = ""
+            }
+        } message: {
+            Text("What do you want to change your password to?")
         }
     }
 
@@ -1083,6 +1130,10 @@ struct ConnectionEditor: View {
 struct SettingsView: View {
     @EnvironmentObject var store: AppStore
     @Environment(\.dismiss) private var dismiss
+    /// When set, Done calls this instead of dismissing (the screen is shown in an overlay).
+    var done: (() -> Void)? = nil
+    /// The page open in the settings (nil on an iPhone while the list shows).
+    @State private var page: String? = nil
 
     private var version: String {
         let info = Bundle.main.infoDictionary
@@ -1091,8 +1142,33 @@ struct SettingsView: View {
         return short + " (" + build + ")"
     }
 
-    var body: some View {
-        NavigationStack {
+    /// Closes the screen: the caller's `done` when it shows this in an overlay, else dismiss.
+    private func finish() {
+        if let done = done {
+            done()
+        } else {
+            dismiss()
+        }
+    }
+
+    /// The pages of the settings, in the order of the side list.
+    private var pages: [SettingsPage] {
+        return [
+            SettingsPage(id: "defaults", title: "New connections", icon: "plus.rectangle.on.rectangle", group: "Defaults"),
+            SettingsPage(id: "scanner", title: "Barcode scanner", icon: "barcode.viewfinder", group: "Defaults"),
+            SettingsPage(id: "passwords", title: "Passwords", icon: "key", group: "Security"),
+            SettingsPage(id: "sessions", title: "Sessions", icon: "arrow.triangle.2.circlepath", group: "Behaviour"),
+            SettingsPage(id: "keyboard", title: "Keyboard", icon: "keyboard", group: "Input"),
+            SettingsPage(id: "home", title: "Home screen", icon: "photo", group: "Appearance"),
+            SettingsPage(id: "about", title: "About", icon: "info.circle", group: "About")
+        ]
+    }
+
+    /// The form of one page.
+    @ViewBuilder
+    private func pageView(_ page: SettingsPage) -> some View {
+        switch page.id {
+        case "defaults":
             Form {
                 Section {
                     StyleFields(style: $store.defaults.style)
@@ -1104,11 +1180,15 @@ struct SettingsView: View {
                 } footer: {
                     Text("A new connection can take these over. Connections you already have keep their own settings.")
                 }
-
+            }
+        case "scanner":
+            Form {
                 Section("Barcode scanner defaults") {
                     ScanFields(style: $store.defaults.style)
                 }
-
+            }
+        case "passwords":
+            Form {
                 Section {
                     Toggle("Ask for \(DeviceAuth.name) first", isOn: $store.confirmBeforePassword)
                 } header: {
@@ -1116,7 +1196,9 @@ struct SettingsView: View {
                 } footer: {
                     Text("Before the app types a saved password into a sign-on screen.")
                 }
-
+            }
+        case "sessions":
+            Form {
                 Section {
                     Toggle("Reconnect when the app comes back", isOn: $store.reconnectOnReturn)
                     Toggle("Keep the screen on in a session", isOn: $store.keepAwake)
@@ -1126,12 +1208,15 @@ struct SettingsView: View {
                     Text("iOS pauses an app shortly after you leave it or the device locks, and the host may end a session that does not answer. The app keeps its connections alive for a short look at another app; a session that was lost anyway is connected again when you return. With bypass sign-on it signs on again; the job you were in has ended or waits as a disconnected job, as the system is set up. Keep the screen on: the device does not lock itself while a session is in front.")
                 }
 
+
                 Section {
                     Toggle("Haptic feedback", isOn: $store.haptics)
                 } footer: {
                     Text("A vibration for keys, hotspots, scans, input errors, the host's alarm and a new connection. iPhone only: an iPad has no vibration motor.")
                 }
-
+            }
+        case "keyboard":
+            Form {
                 Section {
                     KeyboardChoices()
                 } header: {
@@ -1139,7 +1224,9 @@ struct SettingsView: View {
                 } footer: {
                     Text("The TN5250 keyboards have nothing between a key and the screen: no autocorrect, no suggestions. On an iPad the function keys also stand in two rows above the keyboard, and stay there with a keyboard attached.")
                 }
-
+            }
+        case "home":
+            Form {
                 Section {
                     BackdropFields()
                 } header: {
@@ -1147,7 +1234,9 @@ struct SettingsView: View {
                 } footer: {
                     Text("A blurred copy of the photo stands behind the home screen; without one, a soft evening sky does. iOS does not let an app see the wallpaper of the device, so the photo is picked here. Only the blurred copy is kept, on this device.")
                 }
-
+            }
+        default:
+            Form {
                 Section("About") {
                     LabeledContent("Version", value: version)
                     if let url = AppLinks.source {
@@ -1167,21 +1256,29 @@ struct SettingsView: View {
                     }
                     Button("Watch the introduction again") {
                         store.introSeen = false
-                        dismiss()
+                        finish()
                     }
                     Button("Show the welcome setup again") {
                         store.onboarded = false
-                        dismiss()
+                        finish()
                     }
                 }
             }
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
+        }
+    }
+
+    var body: some View {
+        SettingsColumns(
+            title: "Settings",
+            pages: pages,
+            selection: $page,
+            detail: { page in pageView(page) },
+            toolbar: {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+                    Button("Done") { finish() }
                 }
             }
-        }
+        )
+        .roomySheet()
     }
 }

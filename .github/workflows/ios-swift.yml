@@ -123,7 +123,7 @@ jobs:
           retention-days: 14
 
   simulator:
-    if: github.ref_type == 'branch' && !inputs.testflight && github.ref_name != 'layout'
+    if: github.ref_type == 'branch' && !inputs.testflight
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -220,6 +220,16 @@ jobs:
             shot 20-file-doc 7 SIMCTL_CHILD_TN5250_UITEST_TOOL=doc
             shot 21-landscape-fn 7 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_KEYBOARD=fn SIMCTL_CHILD_TN5250_UITEST_LANDSCAPE=1
             shot 22-landscape 7 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_LANDSCAPE=1
+            shot 23-settings 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS=1
+            shot 23b-settings-keyboard 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS_PAGE=keyboard
+            shot 23c-settings-sessions 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS_PAGE=sessions
+            shot 8b-editor-look 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_EDITOR=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS_PAGE=look
+            shot 24a-motion-prism 4 SIMCTL_CHILD_TN5250_UITEST_MOTION=prism
+            shot 24b-motion-breadcrumb 4 SIMCTL_CHILD_TN5250_UITEST_MOTION=breadcrumb
+            shot 24c-motion-glass 4 SIMCTL_CHILD_TN5250_UITEST_MOTION=glass
+            shot 24d-motion-lens 6 SIMCTL_CHILD_TN5250_UITEST_MOTION=lens
+            shot 24e-motion-reveal 5 SIMCTL_CHILD_TN5250_UITEST_MOTION=reveal
+            shot 25-ripple 4 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_RIPPLE=1
             finish
           fi
           if device iphone 'iPhone 1[5-9]( Pro)? \('; then
@@ -254,6 +264,16 @@ jobs:
             shot 20-file-doc 7 SIMCTL_CHILD_TN5250_UITEST_TOOL=doc
             shot 21-landscape-fn 7 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_KEYBOARD=fn SIMCTL_CHILD_TN5250_UITEST_LANDSCAPE=1
             shot 22-landscape 7 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_LANDSCAPE=1
+            shot 23-settings 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS=1
+            shot 23b-settings-keyboard 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS_PAGE=keyboard
+            shot 23c-settings-sessions 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS_PAGE=sessions
+            shot 8b-editor-look 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_EDITOR=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS_PAGE=look
+            shot 24a-motion-prism 4 SIMCTL_CHILD_TN5250_UITEST_MOTION=prism
+            shot 24b-motion-breadcrumb 4 SIMCTL_CHILD_TN5250_UITEST_MOTION=breadcrumb
+            shot 24c-motion-glass 4 SIMCTL_CHILD_TN5250_UITEST_MOTION=glass
+            shot 24d-motion-lens 6 SIMCTL_CHILD_TN5250_UITEST_MOTION=lens
+            shot 24e-motion-reveal 5 SIMCTL_CHILD_TN5250_UITEST_MOTION=reveal
+            shot 25-ripple 4 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_RIPPLE=1
             finish
           fi
           ls -la shots
