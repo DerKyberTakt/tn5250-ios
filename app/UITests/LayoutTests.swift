@@ -126,6 +126,14 @@ final class LayoutTests: XCTestCase {
         app.launch()
         _ = app.descendants(matching: .any)["terminal"].waitForExistence(timeout: 20)
         Thread.sleep(forTimeInterval: 2.5)
+        // A new simulator shows a tip about typing over its keyboard once: out of the way.
+        for tip in [app.buttons["Continue"], app.keyboards.buttons["Continue"], app.staticTexts["Continue"]] {
+            if tip.exists {
+                tip.tap()
+                Thread.sleep(forTimeInterval: 1.0)
+                break
+            }
+        }
     }
 
     private func turn(_ orientation: UIDeviceOrientation) {
@@ -317,7 +325,7 @@ final class LayoutTests: XCTestCase {
         if keyboard && screen.width > screen.height && screen.height < 500 && seen < 12 {
             found.append("only \(seen) rows of the 5250 screen are in sight")
         }
-        // Keyboards that were replaced must go: one on the screen, one more at most on its way out.
+        // One keyboard serves a session; a second one only while another kind is chosen.
         let boards = Int(info["boards"] ?? "") ?? 0
         if boards > 2 {
             found.append("\(boards) keyboards are alive")

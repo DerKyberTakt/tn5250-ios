@@ -8,9 +8,9 @@ import UIKit
 /// its side the Fn key turns the number row into F1 to F12 and F13 to F24 instead, and
 /// stands in the margin beside the keys where the display leaves one.
 ///
-/// A keyboard has one height for as long as it lives. When the room changes (the device is
-/// turned, the function rows come in), `copy` makes its successor and `onReplace` hands it to
-/// the view that has the keys.
+/// One keyboard serves a session for as long as it is chosen. When the room changes (the
+/// device is turned, the function rows come in) it changes its own height and says so with
+/// `onResize`; no second keyboard is made.
 final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
     /// The room a keyboard has: it follows the size classes of the session's view, never
     /// the kind of device.
@@ -35,16 +35,19 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
     var onAction: ((String) -> Void)?
     /// A function key: 1 to 24.
     var onPF: ((Int) -> Void)?
-    /// This keyboard needs another height: here is its successor.
-    var onReplace: ((TerminalKeyboard) -> Void)?
+    /// The keyboard has another height now: the view that has the keys tells the system.
+    var onResize: (() -> Void)?
     /// Which of the app's keyboards this is (never `.system`).
     let kind: KeyboardLayout
-    let shape: Shape
+    private(set) var shape: Shape
     /// The space under the keys that belongs to the system (the home indicator); only a
     /// keyboard on its side is told, the others have their height as it always was.
-    let inset: CGFloat
+    private(set) var inset: CGFloat
     /// On its side: the number row gave way to F1 to F12 and F13 to F24.
-    let functionRows: Bool
+    private(set) var functionRows: Bool
+    private var heightConstraint: NSLayoutConstraint?
+    private var topConstraint: NSLayoutConstraint?
+    private var capConstraint: NSLayoutConstraint?
 
     private enum Page { case letters, symbols, functions }
     private enum Shift { case off, once, locked }
@@ -110,10 +113,11 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
         super.init(frame: CGRect(x: 0, y: 0, width: 320, height: height), inputViewStyle: .keyboard)
         TerminalKeyboard.alive += 1
         autoresizingMask = [.flexibleWidth]
-        allowsSelfSizing = false
+        // The keyboard says how high it is (see `resize`).
+        allowsSelfSizing = true
         clipsToBounds = true
         rows.axis = .vertical
-        rows.spacing = shape == .roomy ? 8 : (shape == .side ? TerminalKeyboard.sideGap : 6)
+        rows.spacing = TerminalKeyboard.spacing(shape)
         rows.distribution = .fillEqually
         rows.translatesAutoresizingMaskIntoConstraints = false
         addSubview(rows)
@@ -121,17 +125,22 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
         let safe = safeAreaLayoutGuide
         let fill = rows.widthAnchor.constraint(equalTo: safe.widthAnchor, constant: -8)
         fill.priority = .defaultHigh
-        var constraints = [
-            rows.topAnchor.constraint(equalTo: topAnchor, constant: shape == .side ? TerminalKeyboard.sideTop : 6),
+        let top = rows.topAnchor.constraint(equalTo: topAnchor, constant: shape == .side ? TerminalKeyboard.sideTop : 6)
+        let tall = heightAnchor.constraint(equalToConstant: height)
+        tall.priority = UILayoutPriority(999)
+        NSLayoutConstraint.activate([
+            top,
+            tall,
             rows.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -4),
             rows.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
             rows.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -8),
             fill,
-        ]
-        if shape == .side {
-            constraints.append(rows.widthAnchor.constraint(lessThanOrEqualToConstant: TerminalKeyboard.sideWidth))
-        }
-        NSLayoutConstraint.activate(constraints)
+        ])
+        let cap = rows.widthAnchor.constraint(lessThanOrEqualToConstant: TerminalKeyboard.sideWidth)
+        cap.isActive = shape == .side
+        topConstraint = top
+        heightConstraint = tall
+        capConstraint = cap
 
         marginFn.setTitle("Fn", for: .normal)
         marginFn.titleLabel?.font = UIFont.systemFont(ofSize: 15, weight: .medium)
@@ -157,29 +166,44 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
         TerminalKeyboard.alive -= 1
     }
 
-    /// The same keyboard for another room: turned on its side or back, the function rows in
-    /// or out. The page and the shift go along; the function keys stay in front either way.
-    func copy(shape nextShape: Shape? = nil, inset nextInset: CGFloat? = nil, functionRows nextRows: Bool? = nil) -> TerminalKeyboard {
-        let to = nextShape ?? shape
-        var withRows = nextRows ?? functionRows
-        var nextPage = page
-        if to == .side && shape != .side && page == .functions {
-            withRows = true
-            nextPage = .letters
+    private static func spacing(_ shape: Shape) -> CGFloat {
+        return shape == .roomy ? 8 : (shape == .side ? sideGap : 6)
+    }
+
+    override var intrinsicContentSize: CGSize {
+        return CGSize(width: UIView.noIntrinsicMetric,
+                      height: TerminalKeyboard.height(shape: shape, inset: inset, functionRows: functionRows))
+    }
+
+    /// The room changed: the device was turned on its side or back, or the window resized.
+    /// The page and the shift stay; the function keys stay in front either way.
+    func fit(shape next: Shape, inset below: CGFloat) {
+        let nextInset = next == .side ? below : 0
+        if next == shape && abs(nextInset - inset) < 0.5 { return }
+        if next == .side && shape != .side && page == .functions {
+            functionRows = kind == .function
+            page = .letters
+        } else if next != .side && shape == .side && functionRows {
+            functionRows = false
+            page = .functions
         }
-        if to != .side && shape == .side && functionRows {
-            withRows = false
-            nextPage = .functions
-        }
-        let next = TerminalKeyboard(kind: kind, shape: to, inset: nextInset ?? inset, functionRows: withRows)
-        next.target = target
-        next.onAction = onAction
-        next.onPF = onPF
-        next.onReplace = onReplace
-        next.page = nextPage
-        next.shift = shift
-        next.rebuild()
-        return next
+        shape = next
+        inset = nextInset
+        resize()
+    }
+
+    /// The height for the room and the rows the keyboard has now.
+    private func resize() {
+        let height = TerminalKeyboard.height(shape: shape, inset: inset, functionRows: functionRows)
+        rows.spacing = TerminalKeyboard.spacing(shape)
+        topConstraint?.constant = shape == .side ? TerminalKeyboard.sideTop : 6
+        capConstraint?.isActive = shape == .side
+        heightConstraint?.constant = height
+        frame.size.height = height
+        invalidateIntrinsicContentSize()
+        rebuild()
+        setNeedsLayout()
+        onResize?()
     }
 
     override func layoutSubviews() {
@@ -409,7 +433,8 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
             if shape == .side {
                 // The number row becomes the two rows of function keys, or comes back.
                 page = .letters
-                onReplace?(copy(functionRows: !functionRows))
+                functionRows.toggle()
+                resize()
             } else {
                 slide(to: .functions)
             }

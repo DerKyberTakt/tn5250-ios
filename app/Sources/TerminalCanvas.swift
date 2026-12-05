@@ -72,7 +72,7 @@ final class TerminalCanvas: UIView, UIKeyInput {
         board.target = self
         board.onAction = { [weak self] action in self?.onAction?(action) }
         board.onPF = { [weak self] number in self?.onPF?(number) }
-        board.onReplace = { [weak self] next in self?.ownKeyboard = next }
+        board.onResize = { [weak self] in self?.reloadInputViews() }
         return board
     }
 
@@ -337,7 +337,7 @@ final class TerminalCanvas: UIView, UIKeyInput {
 
     private func matchKeyboard() {
         guard let board = ownKeyboard, keyboardFits == false else { return }
-        ownKeyboard = board.copy(shape: keyboardShape, inset: keyboardInset)
+        board.fit(shape: keyboardShape, inset: keyboardInset)
     }
 
     // MARK: drawing
