@@ -759,7 +759,9 @@ struct KeyBar: View {
                 rowBody
             } else {
                 ViewThatFits(in: .horizontal) {
-                    panelBody.frame(minWidth: KeyBar.panelWidth)
+                    // The width the panel asks for is fixed, so the choice does not depend
+                    // on the words of its keys: it is taken wherever twelve keys fit.
+                    panelBody.frame(minWidth: KeyBar.panelWidth, idealWidth: KeyBar.panelWidth, maxWidth: .infinity)
                     rowBody
                 }
             }

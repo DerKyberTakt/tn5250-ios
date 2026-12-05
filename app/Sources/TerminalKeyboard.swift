@@ -81,6 +81,9 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
 
     var enableInputClicksWhenVisible: Bool { return true }
 
+    /// How many keyboards are alive (the layout test watches that replaced ones go).
+    private(set) static var alive = 0
+
     /// Where the rows of keys stand in the window, while the keyboard is on the screen.
     var keysFrame: CGRect? {
         return window == nil ? nil : rows.convert(rows.bounds, to: nil)
@@ -105,6 +108,7 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
         self.functionRows = withRows
         let height = TerminalKeyboard.height(shape: shape, inset: below, functionRows: withRows)
         super.init(frame: CGRect(x: 0, y: 0, width: 320, height: height), inputViewStyle: .keyboard)
+        TerminalKeyboard.alive += 1
         autoresizingMask = [.flexibleWidth]
         allowsSelfSizing = false
         clipsToBounds = true
@@ -148,7 +152,10 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    deinit { repeatTimer?.invalidate() }
+    deinit {
+        repeatTimer?.invalidate()
+        TerminalKeyboard.alive -= 1
+    }
 
     /// The same keyboard for another room: turned on its side or back, the function rows in
     /// or out. The page and the shift go along; the function keys stay in front either way.

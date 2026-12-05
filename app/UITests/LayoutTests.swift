@@ -43,6 +43,12 @@ final class LayoutTests: XCTestCase {
         for kind in ["system", "classic", "function"] {
             launch(keyboard: kind == "function" ? "fn" : kind)
             check(kind + "-up")
+            if kind != "function" && tap("bar-Fn", optional: true) {
+                // Upright, straight after the start: the Fn switch of the bar answers.
+                expect("bar-F1", after: "the Fn switch of the bar")
+                check(kind + "-bar-fn")
+                tap("bar-Fn")
+            }
             turn(.landscapeLeft)
             check(kind + "-side-up")
             if kind == "function" {
@@ -57,8 +63,10 @@ final class LayoutTests: XCTestCase {
                 tap("bar-Fn", optional: true)
             }
             tap("bar-Hide kbd")
+            expect("bar-Keyboard", after: "Hide kbd")
             check(kind + "-side-hidden", keyboard: false)
             tap("bar-Keyboard")
+            expect("bar-Hide kbd", after: "Keyboard")
             check(kind + "-side-up-again")
             // Back upright with the keyboard still up.
             turn(.portrait)
@@ -69,6 +77,7 @@ final class LayoutTests: XCTestCase {
                 leaveFunctionKeys()
             }
             tap("bar-Hide kbd")
+            expect("bar-Keyboard", after: "Hide kbd")
             check(kind + "-hidden", keyboard: false)
             app.terminate()
         }
@@ -135,9 +144,18 @@ final class LayoutTests: XCTestCase {
     /// `optional`: a key that only some layouts have (the Fn switch of a bar in one row).
     @discardableResult
     private func tap(_ id: String, optional: Bool = false) -> Bool {
-        let element = app.buttons[id].firstMatch
-        let there = element.waitForExistence(timeout: optional ? 1.5 : 4)
+        let first = app.buttons[id].firstMatch
+        let there = first.waitForExistence(timeout: optional ? 1.5 : 4)
         defer { Thread.sleep(forTimeInterval: 1.2) }
+        // A keyboard that was replaced may still be listed for a moment: the key that can
+        // be hit is the one on the screen.
+        var element = first
+        if there {
+            let all = app.buttons.matching(identifier: id).allElementsBoundByIndex
+            if all.count > 1, let live = all.first(where: { $0.isHittable }) ?? all.last {
+                element = live
+            }
+        }
         if there {
             // By its place on the screen: a key above a keyboard is not always reported as
             // one that can be hit, although it can.
@@ -149,6 +167,15 @@ final class LayoutTests: XCTestCase {
             lines.append("    ! " + line)
         }
         return there
+    }
+
+    /// A key that must be there after a tap: the tap was answered.
+    private func expect(_ id: String, after what: String) {
+        if !app.buttons[id].firstMatch.waitForExistence(timeout: 2) {
+            let line = String(format: "%@ after state %02d: %@ was tapped and nothing answered", device, count, what)
+            problems.append(line)
+            lines.append("    ! " + line)
+        }
     }
 
     private func walk(_ node: XCUIElementSnapshot, _ visit: (XCUIElementSnapshot) -> Void) {
@@ -235,8 +262,7 @@ final class LayoutTests: XCTestCase {
         let guide = number(info["guide"])
         let keysBox = (info["keys"] ?? "").split(separator: ",").map { CGFloat(Double($0) ?? 0) }
         let ownKeys = keysBox.count == 4 && keysBox[2] > 0 ? CGRect(x: keysBox[0], y: keysBox[1], width: keysBox[2], height: keysBox[3]) : nil
-        let keyboardThere = !own.isEmpty || !system.isEmpty
-        let keyboardTop: CGFloat? = keyboardThere && guide > 0 && guide < screen.height - 60 ? guide : nil
+        let keyboardTop: CGFloat? = guide > 0 && guide < screen.height - 60 ? guide : nil
 
         if shownBar.isEmpty {
             found.append("no key bar")
@@ -291,11 +317,16 @@ final class LayoutTests: XCTestCase {
         if keyboard && screen.width > screen.height && screen.height < 500 && seen < 12 {
             found.append("only \(seen) rows of the 5250 screen are in sight")
         }
+        // Keyboards that were replaced must go: one on the screen, one more at most on its way out.
+        let boards = Int(info["boards"] ?? "") ?? 0
+        if boards > 2 {
+            found.append("\(boards) keyboards are alive")
+        }
         let keyboardHeight = keyboardTop.map { screen.height - $0 } ?? 0
-        lines.append(String(format: "%@ %.0fx%.0f rows=%@/%@ cell=%@x%@ stretch=%@ screen=%.0f..%.0f bar=%.0f..%.0f (%d rows of keys) keyboard-from=%.0f (%.0f pt) gap-above=%.0f gap-below=%.0f safe=%@ keys=%@",
+        lines.append(String(format: "%@ %.0fx%.0f rows=%@/%@ cell=%@x%@ stretch=%@ screen=%.0f..%.0f bar=%.0f..%.0f (%d rows of keys) keyboard-from=%.0f (%.0f pt) gap-above=%.0f gap-below=%.0f safe=%@ keys=%@ boards=%@",
                             name, Double(screen.width), Double(screen.height), info["rows"] ?? "?", info["of"] ?? "?",
                             info["cellW"] ?? "?", info["cellH"] ?? "?", info["stretch"] ?? "?",
                             Double(view.frame.minY), Double(screenBottom), Double(barTop ?? 0), Double(barBottom ?? 0), rowTops.count,
-                            Double(keyboardTop ?? 0), Double(keyboardHeight), Double(above), Double(below), info["safe"] ?? "?", info["keys"] ?? "-"))
+                            Double(keyboardTop ?? 0), Double(keyboardHeight), Double(above), Double(below), info["safe"] ?? "?", info["keys"] ?? "-", info["boards"] ?? "-"))
     }
 }

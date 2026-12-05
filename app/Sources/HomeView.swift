@@ -298,7 +298,8 @@ struct HomeView: View {
     private func deck(width: CGFloat, height: CGFloat) -> some View {
         // What the frame takes of the height: its heading, its padding, the dots under the deck.
         let room = height - 96 - SessionCard.barHeight
-        let card = max(150, min(width - 96, 580, room * ScreenPainter.aspect))
+        // The floor under the screens takes a part of the height too.
+        let card = max(150, min(width - 96, 580, room / (1 + SessionDeck.floorPart) * ScreenPainter.aspect))
         return WireFrame("Open sessions") {
             SessionDeck(cardWidth: card.rounded())
                 .clipped()
@@ -1237,6 +1238,13 @@ struct SettingsView: View {
             }
         default:
             Form {
+                // The name of the app, drawn in characters: a lens runs over it once.
+                Section {
+                    LensLogo()
+                        .frame(maxWidth: .infinity)
+                        .listRowBackground(Color.black)
+                        .listRowInsets(EdgeInsets())
+                }
                 Section("About") {
                     LabeledContent("Version", value: version)
                     if let url = AppLinks.source {

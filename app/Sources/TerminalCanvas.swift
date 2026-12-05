@@ -132,6 +132,15 @@ final class TerminalCanvas: UIView, UIKeyInput {
         if TerminalCanvas.testHooks {
             isAccessibilityElement = true
             accessibilityIdentifier = "terminal"
+            // Where the keyboard on the screen starts, as the system announces it.
+            NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidChangeFrameNotification, object: nil, queue: .main) { note in
+                if let frame = note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect {
+                    TerminalCanvas.keyboardTop = frame.minY
+                }
+            }
+            NotificationCenter.default.addObserver(forName: UIResponder.keyboardDidHideNotification, object: nil, queue: .main) { _ in
+                TerminalCanvas.keyboardTop = 0
+            }
         }
         keyboardEdge.isHidden = true
         keyboardEdge.isUserInteractionEnabled = false
@@ -199,6 +208,7 @@ final class TerminalCanvas: UIView, UIKeyInput {
     /// Test runs in CI (TN5250_UITEST_HOOKS): the view tells the layout test where it stands,
     /// how much of it the keyboard leaves free and how many rows of the screen are in sight.
     static let testHooks = ProcessInfo.processInfo.environment["TN5250_UITEST_HOOKS"] != nil
+    private static var keyboardTop: CGFloat = 0
 
     override var accessibilityValue: String? {
         get { return TerminalCanvas.testHooks ? layoutFacts() : super.accessibilityValue }
@@ -212,13 +222,13 @@ final class TerminalCanvas: UIView, UIKeyInput {
         let safe = window?.safeAreaInsets ?? .zero
         let frame = convert(bounds, to: nil)
         // The top of the keyboard as the system's guide has it, and the keys of the app's own.
-        let guide = window?.keyboardLayoutGuide.layoutFrame.minY ?? 0
+        let guide = TerminalCanvas.keyboardTop
         let keys = ownKeyboard?.keysFrame ?? .zero
-        return String(format: "rows=%d;of=%d;cellH=%.1f;cellW=%.1f;stretch=%.2f;visible=%.1f;top=%.1f;height=%.1f;safe=%.1f,%.1f,%.1f,%.1f;guide=%.1f;keys=%.1f,%.1f,%.1f,%.1f",
+        return String(format: "rows=%d;of=%d;cellH=%.1f;cellW=%.1f;stretch=%.2f;visible=%.1f;top=%.1f;height=%.1f;safe=%.1f,%.1f,%.1f,%.1f;guide=%.1f;keys=%.1f,%.1f,%.1f,%.1f;boards=%d",
                       rows, state.rows, Double(m.cellH), Double(m.cellW), Double(m.stretch), Double(visibleHeight),
                       Double(frame.minY), Double(frame.height),
                       Double(safe.left), Double(safe.top), Double(safe.right), Double(safe.bottom), Double(guide),
-                      Double(keys.minX), Double(keys.minY), Double(keys.width), Double(keys.height))
+                      Double(keys.minX), Double(keys.minY), Double(keys.width), Double(keys.height), TerminalKeyboard.alive)
     }
 
     /// The screen is larger than the view: enlarged by the fingers, or too tall for a short view.

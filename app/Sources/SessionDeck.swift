@@ -211,10 +211,12 @@ struct SessionCard: View {
     }
 }
 
-/// The open sessions as a deck of cards: the one in front shows whole, the others lie folded
-/// behind it to both sides. A swipe goes through the deck, card by card; past the last card
-/// the deck gives a little and springs back. A tap on the card in front goes back into its
-/// session, a tap on another card brings that one to the front.
+/// The open sessions as screens on an arc that bows toward the viewer, as in a screening
+/// room: the one in the middle stands closest and whole, the others follow the bend to both
+/// sides, smaller and turned away, and each is mirrored faintly in the floor. A swipe goes
+/// along the arc, screen by screen; past the last one the arc gives a little and springs
+/// back. A tap on the screen in the middle goes back into its session, a tap on another one
+/// brings that one to the middle.
 struct SessionDeck: View {
     @EnvironmentObject var sessions: SessionManager
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -227,8 +229,16 @@ struct SessionDeck: View {
 
     private var models: [TerminalModel] { return sessions.sessions }
 
-    /// How far apart two cards next to each other lie.
-    private var step: CGFloat { return cardWidth * 0.52 }
+    /// How far apart two screens next to each other stand, measured where the arc is closest.
+    private var step: CGFloat { return cardWidth * 0.62 }
+
+    /// The bend of the arc: the angle between two screens next to each other, in radians.
+    private static let bend = 0.46
+    /// A screen one place from the middle has this part of its size.
+    private static let sideSize = 0.82
+    /// How much of a screen the floor shows, and how strongly.
+    static let floorPart: CGFloat = 0.22
+    private static let floorStrength = 0.36
 
     /// Where the deck stands: the index of the card in front, moved by the finger. Past
     /// either end it follows the finger only a third of the way.
@@ -252,7 +262,7 @@ struct SessionDeck: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .frame(height: SessionCard.height(width: cardWidth) + 12)
+            .frame(height: (SessionCard.height(width: cardWidth) * (1 + SessionDeck.floorPart)).rounded() + 12, alignment: .top)
             .contentShape(Rectangle())
             .gesture(swipe)
             if models.count > 1 {
@@ -294,18 +304,37 @@ struct SessionDeck: View {
     private func card(_ model: TerminalModel, index: Int) -> some View {
         let distance = CGFloat(index) - position
         let away = abs(distance)
-        let side: CGFloat = distance < 0 ? -1 : 1
-        // The cards right next to the front lie a step away; the ones behind them close up.
-        let shift = away <= 1 ? distance * step : side * (step + (away - 1) * step * 0.3)
-        let turn = reduceMotion ? 0 : Double(max(-1, min(1, distance))) * -16
-        return SessionCard(model: model, width: cardWidth, front: index == front, close: { close(model) })
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(Color.black.opacity(0.5 * Double(min(away, 1))))
-                    .allowsHitTesting(false)
-            )
-            .scaleEffect(1 - min(away, 2) * 0.13)
-            .rotation3DEffect(.degrees(turn), axis: (x: 0, y: 1, z: 0), perspective: 0.5)
+        // Along the arc: the sine carries a screen sideways, less with every place, and the
+        // screen turns with the bend.
+        let angle = Double(max(-3, min(3, distance))) * SessionDeck.bend
+        let shift = step * CGFloat(sin(angle) / sin(SessionDeck.bend))
+        let turn = reduceMotion ? 0 : -angle * 180 / Double.pi * 0.62
+        let size = CGFloat(pow(SessionDeck.sideSize, Double(min(away, 3))))
+        // Between two places the screens are in motion: a little out of focus.
+        let between = abs(position - position.rounded())
+        let haze = reduceMotion ? 0 : between * 2 * 2.6
+        let height = SessionCard.height(width: cardWidth)
+        let screen = SessionCard(model: model, width: cardWidth, front: index == front, close: { close(model) })
+        return VStack(spacing: 2) {
+            screen
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .fill(Color.black.opacity(0.45 * Double(min(away, 1))))
+                        .allowsHitTesting(false)
+                )
+            // The floor: the lower part of the screen upside down, fading out.
+            SessionCard(model: model, width: cardWidth, front: false, close: {})
+                .scaleEffect(x: 1, y: -1)
+                .frame(height: height * SessionDeck.floorPart, alignment: .top)
+                .clipped()
+                .mask(LinearGradient(colors: [Color.black, Color.black.opacity(0)], startPoint: .top, endPoint: .bottom))
+                .opacity(SessionDeck.floorStrength * (1 - 0.5 * Double(min(away, 1))))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+            .blur(radius: haze)
+            .scaleEffect(size, anchor: .top)
+            .rotation3DEffect(.degrees(turn), axis: (x: 0, y: 1, z: 0), perspective: 0.55)
             .offset(x: shift)
             .zIndex(Double(-away))
             .onTapGesture {

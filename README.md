@@ -35,8 +35,10 @@ Free, without ads, accounts or telemetry.
 - Pinch to enlarge the screen, drag to move it; the view follows the cursor.
 - Long press to mark text, then Copy, Copy screen or Paste.
 - Find on screen, searched again on every new screen.
-- A key bar with the 5250 keys that sits on the keyboard; on an iPad a panel with F1 to F24 in two rows of twelve, also with a keyboard attached.
-- A choice of keyboards (Settings > Keyboard, each with a picture): the keyboard of iOS, or the app's own (English, US) with a number row and arrow keys, with or without an Fn key that slides the letters aside for the function keys.
+- A key bar with the 5250 keys that stands on top of the keyboard: one row on an iPhone (its Fn switch changes the row between the 5250 keys and F1 to F24), on an iPad a panel with F1 to F24 in two rows of twelve, also with a keyboard attached.
+- A choice of keyboards (Settings > Keyboard, each with a picture): the keyboard of iOS, or the app's own (English, US) with a number row and arrow keys, with or without an Fn key for the function keys. On an iPhone on its side the keyboard is low and kept to the middle; its Fn key stands in the margin beside the keys and turns the number row into F1 to F12 and F13 to F24.
+- Connections in the order you give them: hold a row and drag it to its place. A row turns over to show its actions.
+- Settings in two columns: the pages in a list, the chosen page beside it (on an iPhone the list comes first).
 - Fill the width: the characters are widened so the screen reaches from edge to edge (per connection, on by default on an iPhone).
 - Haptic feedback where a 5250 terminal makes a sound.
 - A short look at another app keeps the sessions; one that was lost in the background
