@@ -47,3 +47,33 @@ targets:
     dependencies:
       - framework: Frameworks/Mobile.xcframework
         embed: false
+  # Drives the app on a simulator in CI (see the layout job of the workflow): every keyboard,
+  # upright and on its side, with checks that no picture can make.
+  TN5250UITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - UITests
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.derkybertakt.tn5250-ios.uitests
+        TEST_TARGET_NAME: TN5250
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+    dependencies:
+      - target: TN5250
+schemes:
+  TN5250:
+    build:
+      targets:
+        TN5250: all
+        TN5250UITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - TN5250UITests
+    archive:
+      config: Release

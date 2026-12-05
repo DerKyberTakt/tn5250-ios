@@ -18,7 +18,7 @@ on:
         type: boolean
         default: false
   push:
-    branches: [swift]
+    branches: [swift, layout]
     tags: ['swift-v*']
     paths-ignore: ['**.md']
 
@@ -34,8 +34,96 @@ env:
   PROFILE_NAME: TN5250 iOS App Store
 
 jobs:
-  simulator:
+  # layout - every branch push: a UI test drives a demo session through each keyboard, upright
+  #          and on its side, on five simulators. It fails when a key is under the island or
+  #          the notch, a key row is under the keyboard, or an empty band stands between the
+  #          screen, the key bar and the keyboard. A picture and a report line per state.
+  layout:
     if: github.ref_type == 'branch' && !inputs.testflight
+    runs-on: macos-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: iphone-max
+            device: 'iPhone 17 Pro Max'
+          - name: iphone-pro
+            device: 'iPhone 17 Pro \('
+          - name: iphone-notch
+            device: 'iPhone 1[67]e'
+          - name: ipad-11
+            device: 'iPad Pro 11-inch'
+          - name: ipad-mini
+            device: 'iPad mini'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: core/go.mod
+          cache-dependency-path: core/go.sum
+
+      - name: Go core as an xcframework (gomobile)
+        working-directory: core
+        run: |
+          set -euo pipefail
+          v=$(go list -m -f '{{.Version}}' golang.org/x/mobile)
+          go install "golang.org/x/mobile/cmd/gomobile@$v" "golang.org/x/mobile/cmd/gobind@$v"
+          gomobile bind -target iossimulator -iosversion 16.0 -o ../app/Frameworks/Mobile.xcframework ./mobile
+
+      - name: Xcode project
+        working-directory: app
+        run: |
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodegen generate
+
+      - name: Layout test on ${{ matrix.name }}
+        env:
+          DEVICE: ${{ matrix.device }}
+          NAME: ${{ matrix.name }}
+        run: |
+          set -o pipefail
+          mkdir -p shots
+          # The keyboard on the screen, not the Mac's.
+          defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
+          xcrun simctl list devices available > shots/devices.txt
+          dev=$(grep -E "$DEVICE" shots/devices.txt | tail -n 1 | grep -oE '[A-F0-9]{8}-[A-F0-9-]{27}' || true)
+          if [ -z "$dev" ]; then echo "::error::no simulator matches $DEVICE"; exit 1; fi
+          grep "$dev" shots/devices.txt
+          xcrun simctl boot "$dev" || true
+          xcrun simctl bootstatus "$dev" -b > /dev/null
+          TEST_RUNNER_SHOTS_DIR="$PWD/shots" TEST_RUNNER_SHOTS_DEVICE="$NAME" \
+          xcodebuild -project app/TN5250.xcodeproj -scheme TN5250 -configuration Debug -sdk iphonesimulator \
+            -destination "platform=iOS Simulator,id=$dev" -derivedDataPath dd ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO -resultBundlePath layout.xcresult test > test.log 2>&1 || true
+          grep -E 'error:|\.swift:[0-9]+: error|BUILD FAILED|TEST (SUCCEEDED|FAILED)|Test Case' test.log | head -n 40 || true
+          # Pictures that could not be written from the simulator come out of the result bundle.
+          if ! ls shots/*.png > /dev/null 2>&1; then
+            xcrun xcresulttool export attachments --path layout.xcresult --output-path shots/attachments || true
+          fi
+          grep -E '^LAYOUT ' test.log | sed 's/^LAYOUT //' > shots/layout-log-$NAME.txt || true
+          if [ ! -s "shots/layout-$NAME.txt" ] && [ ! -s "shots/layout-log-$NAME.txt" ]; then
+            echo "::error title=layout $NAME::the test did not run: $(grep -E 'error' test.log | head -n 12 | tr '\n' '|' | cut -c1-3000)"
+            tail -n 80 test.log
+            exit 1
+          fi
+          { echo "### $NAME"; echo '```'; cat "shots/layout-$NAME.txt" 2>/dev/null || cat "shots/layout-log-$NAME.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          if grep -q '    ! ' "shots/layout-$NAME.txt" "shots/layout-log-$NAME.txt" 2>/dev/null; then
+            echo "::error title=layout $NAME::$(grep -h '    ! ' shots/layout-$NAME.txt shots/layout-log-$NAME.txt 2>/dev/null | sort -u | head -n 14 | tr '\n' '|' | cut -c1-3000)"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v5
+        if: always()
+        with:
+          name: ios-layout-${{ matrix.name }}
+          path: |
+            shots/
+            test.log
+          retention-days: 14
+
+  simulator:
+    if: github.ref_type == 'branch' && !inputs.testflight && github.ref_name != 'layout'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:

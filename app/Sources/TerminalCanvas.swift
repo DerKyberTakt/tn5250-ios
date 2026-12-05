@@ -113,6 +113,10 @@ final class TerminalCanvas: UIView, UIKeyInput {
         let menu = UIEditMenuInteraction(delegate: self)
         addInteraction(menu)
         editMenu = menu
+        if TerminalCanvas.testHooks {
+            isAccessibilityElement = true
+            accessibilityIdentifier = "terminal"
+        }
         keyboardEdge.isHidden = true
         keyboardEdge.isUserInteractionEnabled = false
         keyboardEdge.translatesAutoresizingMaskIntoConstraints = false
@@ -174,6 +178,27 @@ final class TerminalCanvas: UIView, UIKeyInput {
         let cellW = w10 * size / 10 * stretch
         let cellH = h10 * size / 10
         return Metrics(font: font, cellW: cellW, cellH: cellH, width: cellW * cols, height: cellH * rows, stretch: stretch)
+    }
+
+    /// Test runs in CI (TN5250_UITEST_HOOKS): the view tells the layout test where it stands,
+    /// how much of it the keyboard leaves free and how many rows of the screen are in sight.
+    static let testHooks = ProcessInfo.processInfo.environment["TN5250_UITEST_HOOKS"] != nil
+
+    override var accessibilityValue: String? {
+        get { return TerminalCanvas.testHooks ? layoutFacts() : super.accessibilityValue }
+        set { super.accessibilityValue = newValue }
+    }
+
+    private func layoutFacts() -> String {
+        let m = metrics(zoom: zoom)
+        let shown = min(visibleHeight, m.height)
+        let rows = m.cellH > 0 ? Int((shown / m.cellH + 0.02).rounded(.down)) : 0
+        let safe = window?.safeAreaInsets ?? .zero
+        let frame = convert(bounds, to: nil)
+        return String(format: "rows=%d;of=%d;cellH=%.1f;cellW=%.1f;stretch=%.2f;visible=%.1f;top=%.1f;height=%.1f;safe=%.1f,%.1f,%.1f,%.1f",
+                      rows, state.rows, Double(m.cellH), Double(m.cellW), Double(m.stretch), Double(visibleHeight),
+                      Double(frame.minY), Double(frame.height),
+                      Double(safe.left), Double(safe.top), Double(safe.right), Double(safe.bottom))
     }
 
     /// The screen is larger than the view: enlarged by the fingers, or too tall for a short view.

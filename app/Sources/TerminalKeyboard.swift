@@ -207,6 +207,7 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
         let active = key.special == .shift && shift != .off
         button.backgroundColor = active ? UIColor(white: 0.62, alpha: 1) : UIColor(white: plain || function ? 0.36 : 0.22, alpha: 1)
         button.layer.cornerRadius = 6
+        button.accessibilityIdentifier = "kb-" + key.label
         switch key.special {
         case .backspace: button.accessibilityLabel = "Delete"
         case .shift: button.accessibilityLabel = "Shift"

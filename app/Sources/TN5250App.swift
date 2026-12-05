@@ -125,7 +125,7 @@ struct RootView: View {
         // those in front), anything else the plain one; TN5250_UITEST_KEYBOARDS opens the
         // list of keyboards (pictures in CI).
         if let kind = env["TN5250_UITEST_KEYBOARD"] {
-            store.keyboardLayout = kind.hasPrefix("fn") ? .function : .classic
+            store.keyboardLayout = kind == "system" ? .system : (kind.hasPrefix("fn") ? .function : .classic)
         }
         // TN5250_UITEST_LANDSCAPE turns the device on its side (pictures in CI).
         if env["TN5250_UITEST_LANDSCAPE"] != nil {
@@ -513,6 +513,9 @@ struct SessionView: View {
                 if !model.status.connected {
                     SessionOverlay(model: model)
                 }
+                if TerminalCanvas.testHooks && front {
+                    TestSwitches()
+                }
             }
             .background(Color(uiColor: Palette.of(model.profile.style).background))
             .opacity(front ? 1 : 0.78)
@@ -771,6 +774,7 @@ struct KeyBar: View {
                 .foregroundColor(highlighted ? .black : .white)
                 .cornerRadius(6)
         }
+        .accessibilityIdentifier("bar-" + title)
     }
 
     private var rowBody: some View {
@@ -811,6 +815,30 @@ struct KeyBar: View {
                 .background(highlighted ? AppColors.accent : Color(white: 0.22))
                 .foregroundColor(highlighted ? .black : .white)
                 .cornerRadius(6)
+        }
+        .accessibilityIdentifier("bar-" + title)
+    }
+}
+
+/// Test runs in CI only (TN5250_UITEST_HOOKS): three dots in the corner of the screen that
+/// change the keyboard while a session is open, as the settings do.
+struct TestSwitches: View {
+    @EnvironmentObject var store: AppStore
+
+    var body: some View {
+        VStack {
+            HStack(spacing: 6) {
+                Spacer()
+                ForEach(KeyboardLayout.allCases) { kind in
+                    Button {
+                        store.keyboardLayout = kind
+                    } label: {
+                        Color.white.opacity(0.06).frame(width: 16, height: 16)
+                    }
+                    .accessibilityIdentifier("uitest-kbd-" + kind.rawValue)
+                }
+            }
+            Spacer()
         }
     }
 }
