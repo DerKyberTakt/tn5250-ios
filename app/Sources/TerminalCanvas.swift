@@ -54,12 +54,37 @@ final class TerminalCanvas: UIView, UIKeyInput {
             }
         }
     }
-    override var inputView: UIView? { return ownKeyboard }
+    override var inputView: UIView? { return softKeyboardHidden ? emptyInput : ownKeyboard }
 
-    /// The session wants the keyboard (the Keyboard key of the key bar, a connection, no
-    /// sheet in front). Without it this view does not take the keys, whoever asks: a tap, or
-    /// iOS bringing the keyboard back after the device was turned. The key bar then stands
-    /// at the bottom of the session and must not come up a second time on a keyboard.
+    /// What stands in place of a keyboard while it is hidden: nothing, no height.
+    private let emptyInput = UIView(frame: .zero)
+    /// The keys of the shortcut bar above the keyboard, kept while the keyboard is hidden.
+    private var shortcutGroups: ([UIBarButtonItemGroup], [UIBarButtonItemGroup])?
+
+    /// The keyboard on the screen is hidden (the Keyboard key of the key bar, or a keyboard is
+    /// attached). The view stays first responder: a keyboard that is attached sends its keys
+    /// to the first responder, so a view that gave that up would hear nothing, whatever is
+    /// or is not drawn on the screen.
+    var softKeyboardHidden = false {
+        didSet {
+            if softKeyboardHidden == oldValue { return }
+            let item = inputAssistantItem
+            if softKeyboardHidden {
+                shortcutGroups = (item.leadingBarButtonGroups, item.trailingBarButtonGroups)
+                item.leadingBarButtonGroups = []
+                item.trailingBarButtonGroups = []
+            } else if let groups = shortcutGroups {
+                item.leadingBarButtonGroups = groups.0
+                item.trailingBarButtonGroups = groups.1
+                shortcutGroups = nil
+            }
+            reloadInputViews()
+        }
+    }
+
+    /// The session can take keys (a connection, no sheet in front, nothing else with the
+    /// keyboard). Without it this view does not become first responder, whoever asks: a tap,
+    /// or iOS bringing the keyboard back after the device was turned.
     var wantsKeyboard = true
 
     /// The room the app's keyboard has here: the size classes of this view decide, not the
@@ -789,7 +814,11 @@ extension TerminalCanvas: UIEditMenuInteractionDelegate {
 /// SwiftUI wrapper of the canvas.
 struct TerminalView: UIViewRepresentable {
     @ObservedObject var model: TerminalModel
+    /// The keyboard is on the screen. False hides it, the view still takes the keys of a
+    /// keyboard that is attached.
     var showKeyboard: Bool
+    /// The view takes keys at all (see TerminalCanvas.wantsKeyboard).
+    var acceptKeys = true
     /// The keyboard of iOS, or one of the app's own.
     var keyboard = KeyboardLayout.system
     /// Find on screen: the text, which match is current, and where the count goes.
@@ -832,13 +861,14 @@ struct TerminalView: UIViewRepresentable {
         view.front = front
         view.onFront = onFront
         view.onFindCount = onFindCount
-        view.wantsKeyboard = showKeyboard
+        view.wantsKeyboard = acceptKeys
+        view.softKeyboardHidden = !showKeyboard
         if view.findQuery != find { view.findQuery = find }
         if view.findCurrent != findIndex { view.findCurrent = findIndex }
         DispatchQueue.main.async {
-            if showKeyboard && !view.isFirstResponder {
+            if acceptKeys && !view.isFirstResponder {
                 view.becomeFirstResponder()
-            } else if !showKeyboard && view.isFirstResponder {
+            } else if !acceptKeys && view.isFirstResponder {
                 view.resignFirstResponder()
             }
         }

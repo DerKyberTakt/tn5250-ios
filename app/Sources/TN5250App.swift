@@ -476,11 +476,17 @@ struct SessionView: View {
         return !TerminalCanvas.testHooks && GCKeyboard.coalesced != nil
     }
 
-    /// The keyboard is wanted and the session can take keys. The find bar has the keyboard
-    /// while it is open, the scanner while its sheet is up, a tool while it covers the session.
-    private var keyboardUp: Bool {
-        return front && showKeyboard && model.status.connected && !showScanner && !finding
+    /// The session can take keys, from the screen or from a keyboard that is attached. The
+    /// find bar has them while it is open, the scanner while its sheet is up, a tool while it
+    /// covers the session.
+    private var keysLive: Bool {
+        return front && model.status.connected && !showScanner && !finding
             && sessions.tool == nil && sessions.toolRequest == nil
+    }
+
+    /// The keyboard is wanted and the session can take keys.
+    private var keyboardUp: Bool {
+        return keysLive && showKeyboard
     }
 
     /// The keyboard on the screen is the app's own with function keys (no keyboard attached).
@@ -522,7 +528,7 @@ struct SessionView: View {
                 findBar
             }
             ZStack {
-                TerminalView(model: model, showKeyboard: keyboardUp,
+                TerminalView(model: model, showKeyboard: keyboardUp, acceptKeys: keysLive,
                              keyboard: store.keyboardLayout,
                              find: finding ? findText : "", findIndex: findIndex,
                              onFindCount: { count in findCount = count },
