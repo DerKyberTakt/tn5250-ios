@@ -1275,7 +1275,14 @@ struct SettingsView: View {
                 } header: {
                     Text("Keyboard")
                 } footer: {
-                    Text("The TN5250 keyboards have nothing between a key and the screen: no autocorrect, no suggestions. On an iPad the function keys also stand in two rows above the keyboard, and stay there with a keyboard attached.")
+                    Text("The TN5250 keyboards have nothing between a key and the screen: no autocorrect, no suggestions. On an iPad the function keys also stand in two rows above the keyboard.")
+                }
+                Section {
+                    Toggle("Function key strip", isOn: $store.hardwareStrip)
+                } header: {
+                    Text("Keyboard attached")
+                } footer: {
+                    Text("With a keyboard attached the app shows none on the screen, only a small strip with F1 to F24 at the foot of a session; an arrow on it folds the strip away. Off, the key bar stays as it is.")
                 }
             }
         case "home":

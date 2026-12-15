@@ -392,6 +392,9 @@ final class AppStore: ObservableObject {
     @Published var reconnectOnReturn = true { didSet { save() } }
     /// The device does not lock itself while a session is in front.
     @Published var keepAwake = false { didSet { save() } }
+    /// With a keyboard attached: a small strip with F1 to F24 stands at the foot of a session.
+    /// Off, the key bar stays as it is without a keyboard.
+    @Published var hardwareStrip = true { didSet { save() } }
     /// Vibrations: keys, hotspots, scans, errors, the host's alarm, a new connection.
     @Published var haptics = true {
         didSet {
@@ -413,6 +416,7 @@ final class AppStore: ObservableObject {
         var haptics: Bool?
         var reconnectOnReturn: Bool?
         var keepAwake: Bool?
+        var hardwareStrip: Bool?
         /// The connections are stored in the order the home screen shows them (0.17.0).
         var ordered: Bool?
     }
@@ -445,6 +449,7 @@ final class AppStore: ObservableObject {
         haptics = saved.haptics ?? true
         reconnectOnReturn = saved.reconnectOnReturn ?? true
         keepAwake = saved.keepAwake ?? false
+        hardwareStrip = saved.hardwareStrip ?? true
         Haptics.enabled = haptics
         loading = false
     }
@@ -455,7 +460,7 @@ final class AppStore: ObservableObject {
                           introSeen: introSeen, demoDone: demoDone, confirmBeforePassword: confirmBeforePassword,
                           ownKeyboard: keyboardLayout != .system, keyboardLayout: keyboardLayout,
                           haptics: haptics, reconnectOnReturn: reconnectOnReturn, keepAwake: keepAwake,
-                          ordered: true)
+                          hardwareStrip: hardwareStrip, ordered: true)
         if let data = try? JSONEncoder().encode(saved) {
             UserDefaults.standard.set(data, forKey: AppStore.key)
         }

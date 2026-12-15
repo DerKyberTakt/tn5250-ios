@@ -470,10 +470,20 @@ struct SessionView: View {
     /// A keyboard is attached: iOS then shows none on the screen, and the key bar keeps the
     /// function keys.
     @State private var hardwareKeyboard = SessionView.keyboardAttached()
+    /// The function key strip of an attached keyboard is folded away.
+    @State private var stripMinimised = false
 
     /// In a test run the answer is no: the key events of the test look like a keyboard.
     private static func keyboardAttached() -> Bool {
+        // TN5250_UITEST_STRIP pretends one is attached (pictures in CI).
+        if ProcessInfo.processInfo.environment["TN5250_UITEST_STRIP"] != nil { return true }
         return !TerminalCanvas.testHooks && GCKeyboard.coalesced != nil
+    }
+
+    /// A keyboard is attached and the strip is wanted: no keyboard on the screen, only the
+    /// strip of function keys (the key bar stays when the connection hides the function keys).
+    private var stripShown: Bool {
+        return hardwareKeyboard && store.hardwareStrip && model.profile.style.showFunctionKeys
     }
 
     /// The session can take keys, from the screen or from a keyboard that is attached. The
@@ -486,7 +496,7 @@ struct SessionView: View {
 
     /// The keyboard is wanted and the session can take keys.
     private var keyboardUp: Bool {
-        return keysLive && showKeyboard
+        return keysLive && showKeyboard && !stripShown
     }
 
     /// The keyboard on the screen is the app's own with function keys (no keyboard attached).
@@ -548,7 +558,11 @@ struct SessionView: View {
             // The key bar is part of the session: the layout ends above the keyboard, so the
             // bar stands on top of it, or at the bottom when the keyboard is hidden.
             if front {
-                keyBar
+                if stripShown {
+                    FunctionStrip(model: model, minimised: $stripMinimised)
+                } else {
+                    keyBar
+                }
             }
         }
         .onAppear {
@@ -875,6 +889,79 @@ struct KeyBar: View {
                 .cornerRadius(6)
         }
         .accessibilityIdentifier("bar-" + title)
+    }
+}
+
+/// With a keyboard attached: F13 to F24 above F1 to F12 in two small rows at the foot of the
+/// session, and nothing else. The arrow on the left folds the strip down to a thin line.
+struct FunctionStrip: View {
+    @ObservedObject var model: TerminalModel
+    @Binding var minimised: Bool
+
+    private static let keyHeight: CGFloat = 28
+    private static let side: CGFloat = 30
+
+    var body: some View {
+        VStack(spacing: 3) {
+            if minimised {
+                HStack(spacing: 6) {
+                    fold
+                    Text(verbatim: "F1-F24")
+                        .font(.system(size: 11, design: .monospaced))
+                        .foregroundColor(Color(white: 0.6))
+                    Spacer()
+                }
+            } else {
+                HStack(spacing: 3) {
+                    fold
+                    ForEach(13...24, id: \.self) { n in
+                        key(n)
+                    }
+                }
+                HStack(spacing: 3) {
+                    Color.clear.frame(width: FunctionStrip.side, height: FunctionStrip.keyHeight)
+                    ForEach(1...12, id: \.self) { n in
+                        key(n)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        // The keys stay inside the safe area; only the colour of the strip reaches the edges.
+        .background(AppColors.bar.ignoresSafeArea(.container, edges: .horizontal))
+    }
+
+    private var fold: some View {
+        Button {
+            minimised.toggle()
+        } label: {
+            Image(systemName: minimised ? "chevron.up" : "chevron.down")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundColor(AppColors.accent)
+                .frame(width: FunctionStrip.side, height: minimised ? 22 : FunctionStrip.keyHeight)
+                .background(Color(white: 0.16))
+                .cornerRadius(5)
+        }
+        .accessibilityLabel(minimised ? "Show the function keys" : "Hide the function keys")
+        .accessibilityIdentifier("strip-fold")
+    }
+
+    private func key(_ n: Int) -> some View {
+        Button {
+            model.pressPF(n)
+        } label: {
+            Text(verbatim: "F\(n)")
+                .font(.system(size: 11, weight: .medium, design: .monospaced))
+                .lineLimit(1)
+                .minimumScaleFactor(0.5)
+                .frame(maxWidth: .infinity)
+                .frame(height: FunctionStrip.keyHeight)
+                .background(Color(white: 0.22))
+                .foregroundColor(.white)
+                .cornerRadius(5)
+        }
+        .accessibilityIdentifier("strip-F\(n)")
     }
 }
 
