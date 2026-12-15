@@ -156,15 +156,20 @@ struct HomeView: View {
         } else {
             let height = min(max((size.height - HomeStyle.footHeight - 12) * 0.46, 260), 470)
             VStack(spacing: 0) {
-                scroll(width: size.width)
+                // The connections end in a blurred line, not in an edge: the rows fade and blur
+                // as they scroll down into it, and the open sessions stand below it.
+                scroll(width: size.width, fade: HomeStyle.dividerHeight)
+                    .overlay(alignment: .bottom) { DividerBand() }
                 deck(width: size.width, height: height)
                 footer
             }
         }
     }
 
-    /// The part that scrolls: the connections.
-    private func scroll(width: CGFloat) -> some View {
+    /// The part that scrolls: the connections. With a `fade` the bottom of that height lets
+    /// the rows through less and less (the blur over it is the DividerBand), and the list ends
+    /// above it, so the last row rests clear of the line.
+    private func scroll(width: CGFloat, fade: CGFloat = 0) -> some View {
         // A wide screen keeps the frames at a width that reads well.
         let inner = min(width - 32, 760)
         return ScrollView {
@@ -173,8 +178,21 @@ struct HomeView: View {
             }
             .frame(width: max(inner, 200))
             .padding(.top, 8)
-            .padding(.bottom, 20)
+            .padding(.bottom, 20 + fade)
             .frame(maxWidth: .infinity)
+        }
+        .mask(fadeMask(fade))
+    }
+
+    /// Opaque down to `fade` above the bottom edge, then a gradient to a faint remainder.
+    /// Without a fade the mask is plain.
+    private func fadeMask(_ fade: CGFloat) -> some View {
+        return VStack(spacing: 0) {
+            Color.black
+            if fade > 0 {
+                LinearGradient(colors: [Color.black, Color.black.opacity(0.2)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: fade)
+            }
         }
     }
 
@@ -294,20 +312,22 @@ struct HomeView: View {
         return .lost
     }
 
-    /// The open sessions as a deck, in a frame at the bottom (or the side) of the screen.
+    /// The open sessions as a deck at the bottom (or the side) of the screen. No frame and no
+    /// heading: the screens stand on the background.
     private func deck(width: CGFloat, height: CGFloat) -> some View {
-        // What the frame takes of the height: its heading, its padding, the dots under the deck.
+        // What the deck takes of the height besides the screens: the dots under it and some air.
         let room = height - 96 - SessionCard.barHeight
         // The floor under the screens takes a part of the height too.
         let card = max(150, min(width - 96, 580, room / (1 + SessionDeck.floorPart) * ScreenPainter.aspect))
-        return WireFrame("Open sessions") {
-            SessionDeck(cardWidth: card.rounded())
-                .clipped()
-        }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 2)
-        .frame(maxWidth: 792)
-        .frame(maxWidth: .infinity)
+        return SessionDeck(cardWidth: card.rounded())
+            .clipped()
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Open sessions")
+            .padding(.horizontal, 16)
+            .padding(.top, 6)
+            .padding(.bottom, 2)
+            .frame(maxWidth: 792)
+            .frame(maxWidth: .infinity)
     }
 
     /// The foot of the home screen, one line that stays where it is. The key on the left
@@ -469,6 +489,38 @@ enum HomeStyle {
     static let gold = Color(red: 0.95, green: 0.76, blue: 0.30)
     /// The height of the one line at the foot of the screen.
     static let footHeight: CGFloat = 40
+    /// The height of the blurred line between the connections and the open sessions.
+    static let dividerHeight: CGFloat = 30
+}
+
+/// The line between the connections and the open sessions: a band of frosted glass that is
+/// clear at its top and frosted at its bottom, so the rows that scroll down into it go out of
+/// focus instead of ending at an edge. It depends on nothing but what stands behind it: it
+/// does not move by itself. With Reduce Transparency it is a plain dark fade instead of glass.
+struct DividerBand: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        ZStack(alignment: .bottom) {
+            if reduceTransparency {
+                LinearGradient(colors: [Color.black.opacity(0), Color.black.opacity(0.85)],
+                               startPoint: .top, endPoint: .bottom)
+            } else {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .mask(LinearGradient(colors: [Color.black.opacity(0), Color.black],
+                                         startPoint: .top, endPoint: .bottom))
+            }
+            // A thin, faint rule at the bottom edge of the band.
+            Rectangle()
+                .fill(Color.white.opacity(0.14))
+                .frame(height: 1)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: HomeStyle.dividerHeight)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
 }
 
 /// The small green arrow beside the information key at the foot of the home screen. While
