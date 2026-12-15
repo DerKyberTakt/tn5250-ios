@@ -71,6 +71,7 @@ private final class SizeProbeView: UIView {
 
     private func report() {
         guard let window = window else { return }
+        TestPulse.hit("sizes")
         let insets = window.safeAreaInsets
         var line = "SIZES view=" + size(bounds.size)
         line += " window=" + size(window.bounds.size)
@@ -91,5 +92,28 @@ private final class SizeProbeView: UIView {
         if line == last { return }
         last = line
         NSLog("%@", line)
+    }
+}
+
+/// Test runs in CI only (TN5250_UITEST_HOOKS): counts how often the pieces of a session are
+/// laid out and drawn, and writes the counts to the log every three seconds. An app that
+/// keeps itself busy (a layout that never comes to rest) shows there as numbers that do not
+/// stop; an app at rest writes nothing.
+enum TestPulse {
+    static let on = ProcessInfo.processInfo.environment["TN5250_UITEST_HOOKS"] != nil
+    private static var counts: [String: Int] = [:]
+    private static var timer: Timer?
+
+    /// Called on the main thread only.
+    static func hit(_ name: String) {
+        if !on { return }
+        counts[name, default: 0] += 1
+        if timer != nil { return }
+        timer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { _ in
+            if counts.isEmpty { return }
+            let line = counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+            counts.removeAll()
+            NSLog("%@", "PULSE " + line)
+        }
     }
 }

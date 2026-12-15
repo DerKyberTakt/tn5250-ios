@@ -78,6 +78,22 @@ final class TerminalCanvas: UIView, UIKeyInput {
                 item.trailingBarButtonGroups = groups.1
                 shortcutGroups = nil
             }
+            exchangeInputView()
+        }
+    }
+
+    /// iOS asks for the input view again. In place of one of the app's keyboards it does
+    /// not take the empty view on reloadInputViews(): the keyboard stayed on the screen
+    /// (seen on iOS 27; in place of its own keyboard it takes it). The view then lets go of
+    /// the keys and takes them again at once, so iOS starts afresh; the way back is made
+    /// the same way.
+    private func exchangeInputView() {
+        if ownKeyboard != nil && isFirstResponder {
+            UIView.performWithoutAnimation {
+                _ = resignFirstResponder()
+                _ = becomeFirstResponder()
+            }
+        } else {
             reloadInputViews()
         }
     }
@@ -125,6 +141,8 @@ final class TerminalCanvas: UIView, UIKeyInput {
     /// Follows the top of the keyboard and its key bar (the keyboard layout guide), so the
     /// view knows how much of itself they cover.
     private let keyboardEdge = UIView()
+    /// The size the view had when it was last laid out.
+    private var laidOut = CGSize.zero
 
     /// The height of the view that the keyboard and its key bar leave free. The layout
     /// around the view normally ends above them already; where it does not (an iPhone on
@@ -143,6 +161,8 @@ final class TerminalCanvas: UIView, UIKeyInput {
     var smartDashesType: UITextSmartDashesType = .no
     var smartInsertDeleteType: UITextSmartInsertDeleteType = .no
     var keyboardType: UIKeyboardType = .asciiCapable
+    /// The app is dark: so is what iOS draws behind a keyboard.
+    var keyboardAppearance: UIKeyboardAppearance = .dark
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -350,11 +370,29 @@ final class TerminalCanvas: UIView, UIKeyInput {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        TestPulse.hit("canvasLayout")
         // A keyboard that came up made the view shorter: the cursor's row stays in sight.
         revealCursor(notify: false)
         clampPan()
         setNeedsDisplay()
         // The room changed (the device was turned, the window resized): the app's keyboard for it.
+        fitKeyboard()
+        // On iOS 27 the keyboard of an upright iPhone stayed after the turn: the view had its
+        // new size before its size classes said so. Looked at once more when things settled.
+        if bounds.size != laidOut {
+            laidOut = bounds.size
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.fitKeyboard() }
+        }
+    }
+
+    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
+        super.traitCollectionDidChange(previousTraitCollection)
+        fitKeyboard()
+    }
+
+    /// The app's keyboard is exchanged for one made for the room the view has now, when the
+    /// one it has was made for another.
+    func fitKeyboard() {
         if keyboardFits == false {
             DispatchQueue.main.async { [weak self] in self?.matchKeyboard() }
         }
@@ -374,6 +412,7 @@ final class TerminalCanvas: UIView, UIKeyInput {
     // MARK: drawing
 
     override func draw(_ rect: CGRect) {
+        TestPulse.hit("canvasDraw")
         guard let ctx = UIGraphicsGetCurrentContext() else { return }
         ctx.setFillColor(palette.background.cgColor)
         ctx.fill(bounds)
@@ -851,6 +890,7 @@ struct TerminalView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: TerminalCanvas, context: Context) {
+        TestPulse.hit("update")
         if keyboard == .system {
             if view.ownKeyboard != nil { view.ownKeyboard = nil }
         } else if view.ownKeyboard?.kind != keyboard {
@@ -866,6 +906,7 @@ struct TerminalView: UIViewRepresentable {
         if view.findQuery != find { view.findQuery = find }
         if view.findCurrent != findIndex { view.findCurrent = findIndex }
         DispatchQueue.main.async {
+            view.fitKeyboard()
             if acceptKeys && !view.isFirstResponder {
                 view.becomeFirstResponder()
             } else if !acceptKeys && view.isFirstResponder {

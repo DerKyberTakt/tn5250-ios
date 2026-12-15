@@ -206,6 +206,7 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        TestPulse.hit("keysLayout")
         let left = safeAreaInsets.left
         let room = bounds.width - left - safeAreaInsets.right
         let nowWide = room >= 600
@@ -312,6 +313,7 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
 
     private func rebuild() {
         if retired { return }
+        TestPulse.hit("keysRebuild")
         for view in rows.arrangedSubviews {
             rows.removeArrangedSubview(view)
             view.removeFromSuperview()

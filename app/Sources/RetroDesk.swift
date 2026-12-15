@@ -51,13 +51,15 @@ final class DeskPosture: ObservableObject {
     }
 
     /// How the area of a session is divided: the height of the part with the screen, and of the
-    /// strip that stays empty between the two parts (the fold). Without a fold: two halves.
-    static func cut(fold: CGRect?, area: CGRect) -> (top: CGFloat, gap: CGFloat) {
+    /// strip that stays empty between the two parts (the fold). Without a fold the keyboard
+    /// gets the height it needs, at most half, and the screen the rest.
+    static func cut(fold: CGRect?, area: CGRect, keyboard: CGFloat) -> (top: CGFloat, gap: CGFloat) {
         let quarter = area.height * 0.25
         if let fold = fold, fold.minY > area.minY + quarter, fold.maxY < area.maxY - quarter {
             return (fold.minY - area.minY, fold.height)
         }
-        return ((area.height * 0.5).rounded(), 0)
+        let below = min(area.height * 0.5, keyboard)
+        return ((area.height - below).rounded(), 0)
     }
 }
 
@@ -110,6 +112,7 @@ final class FoldProbeView: UIView {
 
     private func read() {
         guard window != nil else { return }
+        TestPulse.hit("fold")
         var found: CGRect?
         if #available(iOS 27.1, *) {
             // Active only while the device is partly open; its frame is in this view's
@@ -425,7 +428,7 @@ struct RetroKeyboard: View {
 
     fileprivate static let gap: CGFloat = 3
     /// The space between the function keys and the letters.
-    fileprivate static let rise: CGFloat = 9
+    fileprivate static let rise: CGFloat = 14
     private static let edge: CGFloat = 8
     private static let plate: CGFloat = 5
     private static let lip: CGFloat = 20
@@ -458,6 +461,13 @@ struct RetroKeyboard: View {
         [DeskKey.sign("1", "1"), DeskKey.sign("2", "2"), DeskKey.sign("3", "3"), DeskKey.act("Exit", "fieldExit")],
         [DeskKey.sign("0", "0", 2), DeskKey.sign(".", "."), DeskKey.act("Enter", "enter")],
     ]
+
+    /// The height the keyboard asks for at a width, with keys of their best height.
+    static func naturalHeight(width: CGFloat) -> CGFloat {
+        let inner = 2 * (edge + plate)
+        let plan = DeskPlan.fit(width: width - inner, height: 4000)
+        return 7 * plan.row + 6 * gap + rise + inner + lip
+    }
 
     private static func letters(_ text: String) -> [DeskKey] {
         return text.map { DeskKey.letter(String($0)) }
@@ -516,11 +526,12 @@ struct RetroKeyboard: View {
     }
 
     private func keys(_ plan: DeskPlan) -> some View {
-        HStack(alignment: .bottom, spacing: plan.unit * 0.5 + RetroKeyboard.gap) {
+        // Every block of keys stands on a dark plate of its own; the case shows between them.
+        HStack(alignment: .bottom, spacing: max(0, plan.unit * 0.5 + RetroKeyboard.gap - 2 * RetroKeyboard.plate)) {
             if plan.left {
                 block(RetroKeyboard.leftRows, plan)
             }
-            VStack(spacing: RetroKeyboard.rise) {
+            VStack(spacing: max(0, RetroKeyboard.rise - 2 * RetroKeyboard.plate)) {
                 block(RetroKeyboard.functionRows, plan)
                 block(RetroKeyboard.mainRows(arrows: !plan.cursor), plan)
             }
@@ -531,8 +542,6 @@ struct RetroKeyboard: View {
                 block(RetroKeyboard.padRows, plan)
             }
         }
-        .padding(RetroKeyboard.plate)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(RetroColors.well))
     }
 
     private func block(_ rows: [[DeskKey]], _ plan: DeskPlan) -> some View {
@@ -545,6 +554,8 @@ struct RetroKeyboard: View {
                 }
             }
         }
+        .padding(RetroKeyboard.plate)
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(RetroColors.well))
     }
 
     @ViewBuilder

@@ -598,7 +598,8 @@ struct SessionView: View {
     /// below it. The keyboard of iOS stays away; a keyboard that is attached still types.
     private var deskBody: some View {
         GeometryReader { geo in
-            let cut = DeskPosture.cut(fold: posture.across, area: geo.frame(in: .global))
+            let cut = DeskPosture.cut(fold: posture.across, area: geo.frame(in: .global),
+                                      keyboard: RetroKeyboard.naturalHeight(width: geo.size.width))
             VStack(spacing: 0) {
                 VStack(spacing: 0) {
                     if !model.demoScene.isEmpty {

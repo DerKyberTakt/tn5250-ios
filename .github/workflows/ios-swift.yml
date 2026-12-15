@@ -108,6 +108,8 @@ jobs:
           xcodebuild -project app/TN5250.xcodeproj -scheme TN5250 -configuration Debug -sdk iphonesimulator \
             -destination "platform=iOS Simulator,id=$dev" -derivedDataPath dd ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO -resultBundlePath layout.xcresult test > test.log 2>&1 || true
+          # What the app wrote about itself: sizes, and how busy it was (see TestPulse).
+          xcrun simctl spawn "$dev" log show --last 9m --style compact --predicate 'process == "TN5250"' 2>/dev/null | grep -E 'PULSE|SIZES' | tail -n 500 > "shots/pulse-$NAME.txt" || true
           grep -E 'error:|\.swift:[0-9]+: error|BUILD FAILED|TEST (SUCCEEDED|FAILED)|Test Case' test.log | head -n 40 || true
           # Pictures that could not be written from the simulator come out of the result bundle.
           if ! ls shots/*.png > /dev/null 2>&1; then
@@ -137,7 +139,7 @@ jobs:
   simulator:
     if: github.ref_type == 'branch' && !inputs.testflight
     runs-on: xcode-27
-    timeout-minutes: 30
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
@@ -203,6 +205,26 @@ jobs:
             xcrun simctl spawn "$dev" log show --last 3m --style compact               --predicate 'process == "TN5250"' > "shots/$name-log.txt" 2>&1 || true
             xcrun simctl shutdown "$dev" || true
           }
+          # The foldable iPhone, as the simulator starts it (closed or open: see the size line
+          # the app writes to its log, shots/duo-log.txt).
+          if device duo 'iPhone Duo'; then
+            shot 7-home 5 SIMCTL_CHILD_TN5250_UITEST_SEED=1
+            shot 7c-home-deck 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu,source,window SIMCTL_CHILD_TN5250_UITEST_HOME=lost
+            shot 12-keyboard 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_KEYBOARD=1
+            shot 12b-keyboard-fn 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_KEYBOARD=fn
+            shot 14-window 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=window
+            shot 16-sql 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=sql
+            shot 22-landscape 7 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_LANDSCAPE=1
+            shot 23-settings 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS=1
+            shot 23b-settings-keyboard 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS_PAGE=keyboard
+            shot 26-retro 6 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_RETRO=1
+            shot 26b-retro-window 6 SIMCTL_CHILD_TN5250_UITEST_DEMO=window SIMCTL_CHILD_TN5250_UITEST_RETRO=1
+            shot 26c-retro-side 7 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_RETRO=1 SIMCTL_CHILD_TN5250_UITEST_LANDSCAPE=1
+            xcrun simctl help > shots/simctl-help.txt 2>&1 || true
+            xcrun simctl ui "$dev" >> shots/simctl-help.txt 2>&1 || true
+            xcrun simctl io "$dev" enumerate >> shots/simctl-help.txt 2>&1 || true
+            finish
+          fi
           if device ipad 'iPad (Pro|Air)'; then
             shot 1-welcome 8 SIMCTL_CHILD_TN5250_UITEST_STEP=0
             shot 2-connection 4 SIMCTL_CHILD_TN5250_UITEST_STEP=1
@@ -295,23 +317,6 @@ jobs:
             shot 25-ripple 4 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_RIPPLE=1
             shot 26-retro 6 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_RETRO=1
             shot 26b-retro-window 6 SIMCTL_CHILD_TN5250_UITEST_DEMO=window SIMCTL_CHILD_TN5250_UITEST_RETRO=1
-            finish
-          fi
-          # The foldable iPhone, as the simulator starts it (closed or open: see the size line
-          # the app writes to its log, shots/duo-log.txt).
-          if device duo 'iPhone Duo'; then
-            shot 7-home 5 SIMCTL_CHILD_TN5250_UITEST_SEED=1
-            shot 7c-home-deck 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu,source,window SIMCTL_CHILD_TN5250_UITEST_HOME=lost
-            shot 12-keyboard 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_KEYBOARD=1
-            shot 12b-keyboard-fn 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_KEYBOARD=fn
-            shot 14-window 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=window
-            shot 16-sql 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=sql
-            shot 22-landscape 7 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_LANDSCAPE=1
-            shot 23-settings 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS=1
-            shot 23b-settings-keyboard 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS_PAGE=keyboard
-            shot 26-retro 6 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_RETRO=1
-            shot 26b-retro-window 6 SIMCTL_CHILD_TN5250_UITEST_DEMO=window SIMCTL_CHILD_TN5250_UITEST_RETRO=1
-            shot 26c-retro-side 7 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_RETRO=1 SIMCTL_CHILD_TN5250_UITEST_LANDSCAPE=1
             finish
           fi
           ls -la shots
