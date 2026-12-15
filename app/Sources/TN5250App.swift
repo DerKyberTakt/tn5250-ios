@@ -51,6 +51,7 @@ struct RootView: View {
                 HomeView()
             }
         }
+        .background(SizeProbeLayer())
         .onAppear(perform: applyTestHooks)
         .onChange(of: scenePhase) { phase in
             // Inactive is only a pause (the app switcher, a system sheet): nothing to do.
