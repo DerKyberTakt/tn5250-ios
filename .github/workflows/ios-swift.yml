@@ -31,6 +31,10 @@ permissions:
 
 env:
   BUNDLE_ID: io.github.derkybertakt.tn5250-ios
+  # Xcode 27.2 (its SDK and the iOS 27.2 simulators, which hold every device used below; the
+  # image's default, Xcode 27.1, has only the iPhone Duo in its own runtime). Apple: an app
+  # that is built with the iOS 27.1 SDK or later fills the inner display of the iPhone Duo.
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
   PROFILE_NAME: TN5250 iOS App Store
 
 jobs:
@@ -40,22 +44,27 @@ jobs:
   #          screen, the key bar and the keyboard. A picture and a report line per state.
   layout:
     if: github.ref_type == 'branch' && !inputs.testflight
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 40
+    # The iPhone Duo entry is new and not yet known to pass: it reports, it does not fail the run.
+    continue-on-error: ${{ matrix.experimental == true }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: iphone-max
-            device: 'iPhone 17 Pro Max'
+            device: 'iPhone 1[78] Pro Max'
           - name: iphone-pro
-            device: 'iPhone 17 Pro \('
+            device: 'iPhone 1[78] Pro \('
           - name: iphone-notch
-            device: 'iPhone 1[67]e'
+            device: 'iPhone 1[678]e'
           - name: ipad-11
             device: 'iPad Pro 11-inch'
           - name: ipad-mini
             device: 'iPad mini'
+          - name: iphone-duo
+            device: 'iPhone Duo'
+            experimental: true
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-go@v6
@@ -86,7 +95,10 @@ jobs:
           mkdir -p shots
           # The keyboard on the screen, not the Mac's.
           defaults write com.apple.iphonesimulator ConnectHardwareKeyboard -bool false
-          xcrun simctl list devices available > shots/devices.txt
+          xcodebuild -version
+          # Only the iOS 27.2 simulators: the image also has 27.0 ones of the same names.
+          xcrun simctl list devices available | awk '/^-- iOS 27\.2 --/{p=1;next} /^-- /{p=0} p' > shots/devices.txt
+          [ -s shots/devices.txt ] || xcrun simctl list devices available > shots/devices.txt
           dev=$(grep -E "$DEVICE" shots/devices.txt | tail -n 1 | grep -oE '[A-F0-9]{8}-[A-F0-9-]{27}' || true)
           if [ -z "$dev" ]; then echo "::error::no simulator matches $DEVICE"; exit 1; fi
           grep "$dev" shots/devices.txt
@@ -124,7 +136,7 @@ jobs:
 
   simulator:
     if: github.ref_type == 'branch' && !inputs.testflight
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -168,7 +180,10 @@ jobs:
         run: |
           mkdir -p shots
           app=dd/Build/Products/Debug-iphonesimulator/TN5250.app
-          xcrun simctl list devices available > shots/devices.txt
+          xcodebuild -version
+          # Only the iOS 27.2 simulators: the image also has 27.0 ones of the same names.
+          xcrun simctl list devices available | awk '/^-- iOS 27\.2 --/{p=1;next} /^-- /{p=0} p' > shots/devices.txt
+          [ -s shots/devices.txt ] || xcrun simctl list devices available > shots/devices.txt
           shot() { # shot <label> <seconds> VAR=value...
             label="$1"; pause="$2"; shift 2
             env "$@" xcrun simctl launch --terminate-running-process "$dev" "$BUNDLE_ID" > /dev/null || echo "::warning::launch failed for $name-$label"
@@ -276,6 +291,19 @@ jobs:
             shot 25-ripple 4 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_RIPPLE=1
             finish
           fi
+          # The foldable iPhone, as the simulator starts it (closed or open: see the size line
+          # the app writes to its log, shots/duo-log.txt).
+          if device duo 'iPhone Duo'; then
+            shot 7-home 5 SIMCTL_CHILD_TN5250_UITEST_SEED=1
+            shot 7c-home-deck 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu,source,window SIMCTL_CHILD_TN5250_UITEST_HOME=lost
+            shot 12-keyboard 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_KEYBOARD=1
+            shot 12b-keyboard-fn 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_KEYBOARD=fn
+            shot 14-window 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=window
+            shot 16-sql 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=sql
+            shot 22-landscape 7 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_LANDSCAPE=1
+            shot 23-settings 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS=1
+            finish
+          fi
           ls -la shots
 
       - uses: actions/upload-artifact@v5
@@ -289,7 +317,7 @@ jobs:
 
   testflight:
     if: github.ref_type == 'tag' || inputs.testflight
-    runs-on: macos-latest
+    runs-on: xcode-27
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
