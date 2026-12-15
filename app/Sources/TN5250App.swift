@@ -5,12 +5,14 @@ import SwiftUI
 struct TN5250App: App {
     @StateObject private var store = AppStore()
     @StateObject private var sessions = SessionManager()
+    @StateObject private var posture = DeskPosture()
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .environmentObject(store)
                 .environmentObject(sessions)
+                .environmentObject(posture)
                 .preferredColorScheme(.dark)
                 .tint(AppColors.accent)
         }
@@ -22,6 +24,7 @@ struct TN5250App: App {
 struct RootView: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var sessions: SessionManager
+    @EnvironmentObject var posture: DeskPosture
     @Environment(\.scenePhase) private var scenePhase
     @State private var hooksApplied = false
     @State private var showCodePages = false
@@ -52,6 +55,7 @@ struct RootView: View {
             }
         }
         .background(SizeProbeLayer())
+        .background(FoldProbe(posture: posture).allowsHitTesting(false))
         .onAppear(perform: applyTestHooks)
         .onChange(of: scenePhase) { phase in
             // Inactive is only a pause (the app switcher, a system sheet): nothing to do.
@@ -231,18 +235,28 @@ struct RootView: View {
 /// The open sessions: a tab strip on top, the session in front below it. On a wide screen
 /// two sessions can stand side by side; the one in front has the keyboard.
 struct SessionContainer: View {
+    @EnvironmentObject var store: AppStore
     @EnvironmentObject var sessions: SessionManager
+    @EnvironmentObject var posture: DeskPosture
     @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.verticalSizeClass) private var heightClass
+
+    /// The session in front is shown as the old desk (see SessionView.desk): it has the
+    /// whole window, and the switches under its screen stand in for the tabs.
+    private var desk: Bool {
+        return posture.deskOn(store.retroDesk, low: heightClass == .compact)
+    }
 
     /// The two sessions to show, in tab order, when side by side is on and there is room.
     private var pair: [TerminalModel] {
+        if desk { return [] }
         guard sizeClass == .regular, let front = sessions.active, let other = sessions.beside else { return [] }
         return sessions.sessions.filter { $0.id == front.id || $0.id == other.id }
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            if !sessions.tight {
+            if !sessions.tight && !desk {
                 SessionTabs()
             }
             if pair.count == 2 {
@@ -455,6 +469,7 @@ struct SessionTab: View {
 struct SessionView: View {
     @EnvironmentObject var store: AppStore
     @EnvironmentObject var sessions: SessionManager
+    @EnvironmentObject var posture: DeskPosture
     @ObservedObject var model: TerminalModel
     /// False for the session that stands beside the one in front: it shows its screen,
     /// but the keyboard and the key bar belong to the other one until it is tapped.
@@ -526,7 +541,7 @@ struct SessionView: View {
             .environmentObject(sessions)
     }
 
-    var body: some View {
+    private var plainBody: some View {
         VStack(spacing: 0) {
             if !model.demoScene.isEmpty {
                 TourBanner(model: model, finish: { done in
@@ -564,6 +579,122 @@ struct SessionView: View {
                 } else {
                     keyBar
                 }
+            }
+        }
+    }
+
+    /// The session is shown as the old desk (see DeskMode): only the one in front.
+    private var desk: Bool {
+        return front && posture.deskOn(store.retroDesk, low: heightClass == .compact)
+    }
+
+    /// The lamp of the desk's monitor: green while the session is connected.
+    private var lamp: Color {
+        if model.connecting || model.waitingForOwner { return .yellow }
+        return model.status.connected ? Color(red: 0.25, green: 0.85, blue: 0.35) : .red
+    }
+
+    /// The desk: the screen in its case on the part above the fold, the keyboard on the part
+    /// below it. The keyboard of iOS stays away; a keyboard that is attached still types.
+    private var deskBody: some View {
+        GeometryReader { geo in
+            let cut = DeskPosture.cut(fold: posture.across, area: geo.frame(in: .global))
+            VStack(spacing: 0) {
+                VStack(spacing: 0) {
+                    if !model.demoScene.isEmpty {
+                        TourBanner(model: model, finish: { done in
+                            // Gone through to the end: the demo's card leaves the connections.
+                            if done { store.demoDone = true }
+                            sessions.close(model)
+                        })
+                    }
+                    if finding {
+                        findBar
+                    }
+                    RetroMonitor(glass: Color(uiColor: Palette.of(model.profile.style).background), screen: {
+                        deskScreen
+                    }, controls: {
+                        deskControls
+                    })
+                }
+                .frame(height: cut.top)
+                Color.black.frame(height: cut.gap)
+                RetroKeyboard(model: model, onFind: openFind, onScan: { showScanner = true })
+                    .frame(height: max(0, geo.size.height - cut.top - cut.gap))
+            }
+        }
+        .background(RetroColors.desk)
+    }
+
+    /// What the tube of the desk's monitor shows: the 5250 screen and its status line.
+    private var deskScreen: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                TerminalView(model: model, showKeyboard: false, acceptKeys: keysLive,
+                             keyboard: store.keyboardLayout,
+                             find: finding ? findText : "", findIndex: findIndex,
+                             onFindCount: { count in findCount = count },
+                             front: front, onFront: { sessions.select(model) })
+                if !model.status.connected {
+                    SessionOverlay(model: model)
+                }
+            }
+            StatusBar(model: model)
+        }
+    }
+
+    /// The strip under the screen of the desk: the lamp, the name plate, and the switches
+    /// that stand in for the tabs of the sessions (the sessions by their letters, the
+    /// tools, the way home).
+    private var deskControls: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(lamp)
+                .frame(width: 9, height: 9)
+                .overlay(Circle().strokeBorder(Color.black.opacity(0.35), lineWidth: 1))
+                .accessibilityHidden(true)
+            DeskPlate()
+            Spacer(minLength: 4)
+            if model.onSignonScreen && model.hasSavedPassword {
+                DeskSwitch(title: "Sign on", lit: true) { sessions.signOn(model, store: store) }
+            }
+            if sessions.sessions.count > 1 {
+                ForEach(Array(sessions.sessions.prefix(6))) { other in
+                    DeskSwitch(title: other.letter, lit: other.id == model.id) { sessions.select(other) }
+                        .accessibilityLabel("Session " + other.letter)
+                }
+            }
+            Menu {
+                Button {
+                    sessions.openTool(.sql, profile: model.profile, store: store)
+                } label: {
+                    Label(ToolKind.sql.title, systemImage: ToolKind.sql.icon)
+                }
+                Button {
+                    sessions.openTool(.files, profile: model.profile, store: store)
+                } label: {
+                    Label(ToolKind.files.title, systemImage: ToolKind.files.icon)
+                }
+                if model.status.connected {
+                    Button("Disconnect") { model.disconnect() }
+                } else {
+                    Button("Reconnect") { sessions.start(model, store: store) }
+                }
+            } label: {
+                DeskSwitchFace(symbol: "ellipsis")
+            }
+            .accessibilityLabel("Tools")
+            DeskSwitch(symbol: "house.fill") { sessions.showingHome = true }
+                .accessibilityLabel("Home")
+        }
+    }
+
+    var body: some View {
+        Group {
+            if desk {
+                deskBody
+            } else {
+                plainBody
             }
         }
         .onAppear {

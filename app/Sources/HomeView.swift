@@ -1284,6 +1284,17 @@ struct SettingsView: View {
                 } footer: {
                     Text("With a keyboard attached the app shows none on the screen, only a small strip with F1 to F24 at the foot of a session; an arrow on it folds the strip away. Off, the key bar stays as it is.")
                 }
+                Section {
+                    Picker("Show", selection: $store.retroDesk) {
+                        ForEach(DeskMode.allCases) { mode in
+                            Text(verbatim: mode.title).tag(mode)
+                        }
+                    }
+                } header: {
+                    Text("Retro desk")
+                } footer: {
+                    Text("A session as an old display station: the screen in a beige monitor on the upper half, a 122-key keyboard with F13 to F24 above F1 to F12 on the lower half. On a foldable iPhone it comes up by itself when the phone stands half open like a small laptop. The keys are English (US).")
+                }
             }
         case "home":
             Form {

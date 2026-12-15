@@ -246,6 +246,8 @@ jobs:
             shot 24d-motion-lens 6 SIMCTL_CHILD_TN5250_UITEST_MOTION=lens
             shot 24e-motion-reveal 5 SIMCTL_CHILD_TN5250_UITEST_MOTION=reveal
             shot 25-ripple 4 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_RIPPLE=1
+            shot 26-retro 6 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_RETRO=1
+            shot 26b-retro-window 6 SIMCTL_CHILD_TN5250_UITEST_DEMO=window SIMCTL_CHILD_TN5250_UITEST_RETRO=1
             finish
           fi
           if device iphone 'iPhone 1[5-9]( Pro)? \('; then
@@ -291,6 +293,8 @@ jobs:
             shot 24d-motion-lens 6 SIMCTL_CHILD_TN5250_UITEST_MOTION=lens
             shot 24e-motion-reveal 5 SIMCTL_CHILD_TN5250_UITEST_MOTION=reveal
             shot 25-ripple 4 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_RIPPLE=1
+            shot 26-retro 6 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_RETRO=1
+            shot 26b-retro-window 6 SIMCTL_CHILD_TN5250_UITEST_DEMO=window SIMCTL_CHILD_TN5250_UITEST_RETRO=1
             finish
           fi
           # The foldable iPhone, as the simulator starts it (closed or open: see the size line
@@ -304,6 +308,10 @@ jobs:
             shot 16-sql 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=sql
             shot 22-landscape 7 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_LANDSCAPE=1
             shot 23-settings 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS=1
+            shot 23b-settings-keyboard 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS_PAGE=keyboard
+            shot 26-retro 6 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_RETRO=1
+            shot 26b-retro-window 6 SIMCTL_CHILD_TN5250_UITEST_DEMO=window SIMCTL_CHILD_TN5250_UITEST_RETRO=1
+            shot 26c-retro-side 7 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_RETRO=1 SIMCTL_CHILD_TN5250_UITEST_LANDSCAPE=1
             finish
           fi
           ls -la shots

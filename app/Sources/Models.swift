@@ -395,6 +395,9 @@ final class AppStore: ObservableObject {
     /// With a keyboard attached: a small strip with F1 to F24 stands at the foot of a session.
     /// Off, the key bar stays as it is without a keyboard.
     @Published var hardwareStrip = true { didSet { save() } }
+    /// A session as the old desk: the screen in a beige case, the keyboard of a display
+    /// station below it (see DeskMode).
+    @Published var retroDesk = DeskMode.halfOpen { didSet { save() } }
     /// Vibrations: keys, hotspots, scans, errors, the host's alarm, a new connection.
     @Published var haptics = true {
         didSet {
@@ -417,6 +420,7 @@ final class AppStore: ObservableObject {
         var reconnectOnReturn: Bool?
         var keepAwake: Bool?
         var hardwareStrip: Bool?
+        var retroDesk: DeskMode?
         /// The connections are stored in the order the home screen shows them (0.17.0).
         var ordered: Bool?
     }
@@ -450,6 +454,7 @@ final class AppStore: ObservableObject {
         reconnectOnReturn = saved.reconnectOnReturn ?? true
         keepAwake = saved.keepAwake ?? false
         hardwareStrip = saved.hardwareStrip ?? true
+        retroDesk = saved.retroDesk ?? .halfOpen
         Haptics.enabled = haptics
         loading = false
     }
@@ -460,7 +465,7 @@ final class AppStore: ObservableObject {
                           introSeen: introSeen, demoDone: demoDone, confirmBeforePassword: confirmBeforePassword,
                           ownKeyboard: keyboardLayout != .system, keyboardLayout: keyboardLayout,
                           haptics: haptics, reconnectOnReturn: reconnectOnReturn, keepAwake: keepAwake,
-                          hardwareStrip: hardwareStrip, ordered: true)
+                          hardwareStrip: hardwareStrip, retroDesk: retroDesk, ordered: true)
         if let data = try? JSONEncoder().encode(saved) {
             UserDefaults.standard.set(data, forKey: AppStore.key)
         }
