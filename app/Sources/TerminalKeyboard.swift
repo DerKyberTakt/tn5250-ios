@@ -5,7 +5,7 @@ import UIKit
 /// autocorrect, no suggestions, no network). One layout of letters: English (US). Whoever
 /// needs another language keeps the keyboard of iOS. The kind with function keys has an Fn
 /// key: it slides the letters aside for F1 to F24, and ABC slides them back. On an iPhone on
-/// its side the Fn key turns the number row into F1 to F12 and F13 to F24 instead, and
+/// its side the Fn key turns the number row into F13 to F24 above F1 to F12 instead, and
 /// stands in the margin beside the keys where the display leaves one.
 ///
 /// A keyboard has one height for as long as it lives. When the room changes (the device is
@@ -43,7 +43,7 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
     /// The space under the keys that belongs to the system (the home indicator); only a
     /// keyboard on its side is told, the others have their height as it always was.
     let inset: CGFloat
-    /// On its side: the number row gave way to F1 to F12 and F13 to F24.
+    /// On its side: the number row gave way to F13 to F24 above F1 to F12.
     let functionRows: Bool
 
     private enum Page { case letters, symbols, functions }
@@ -256,8 +256,9 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
         switch page {
         case .letters:
             let shiftLabel = shift == .locked ? "\u{21EA}" : "\u{21E7}"
-            // On its side with Fn on: F1 to F12 and F13 to F24 where the numbers were.
-            let top: [[Key]] = functionRows ? [functionKeys(1...12), functionKeys(13...24)] : [chars("1234567890")]
+            // On its side with Fn on: F13 to F24 and F1 to F12 where the numbers were, as on a
+            // 122-key keyboard (the higher keys above).
+            let top: [[Key]] = functionRows ? [functionKeys(13...24), functionKeys(1...12)] : [chars("1234567890")]
             return top + [
                 chars("qwertyuiop"),
                 [Key.gap(0.5)] + chars("asdfghjkl") + [Key.gap(0.5)],
@@ -274,14 +275,14 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
                 bottomRow(),
             ]
         case .functions:
-            // F1 to F12, then F13 to F24, as on a 5250 keyboard: two rows of twelve where
-            // there is the width for it, four rows of six where there is not.
+            // F13 to F24 above F1 to F12, as on a 5250 keyboard of 122 keys: two rows of
+            // twelve where there is the width for it, four rows of six where there is not.
             let back = Key(label: "ABC", special: .abc, weight: 1.5)
             let enter = Key(label: "Enter", action: "enter", weight: 1.8)
             if wide {
                 return [
-                    functionKeys(1...12),
                     functionKeys(13...24),
+                    functionKeys(1...12),
                     [
                         Key(label: "Tab", action: "tab"), Key(label: "BkTab", action: "backtab"),
                         Key(label: "FldExit", action: "fieldExit"), Key(label: "Reset", action: "reset"),
@@ -296,10 +297,10 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
                 ]
             }
             return [
-                functionKeys(1...6),
-                functionKeys(7...12),
                 functionKeys(13...18),
                 functionKeys(19...24),
+                functionKeys(1...6),
+                functionKeys(7...12),
                 [
                     back, Key(label: "Tab", action: "tab"), Key(label: "FldExit", action: "fieldExit", weight: 1.4),
                     Key(label: "Reset", action: "reset"), Key(label: "PgUp", action: "pageUp"),

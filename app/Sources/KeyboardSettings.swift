@@ -81,17 +81,17 @@ struct KeyboardPreview: View {
         func keys(_ range: ClosedRange<Int>) -> [String] { return range.map { "F\($0)" } }
         if pad {
             return [
-                keys(1...12),
                 keys(13...24),
+                keys(1...12),
                 ["Tab", "BkTab", "FldExit", "Reset", "Attn", "SysRq", "Help", "PgUp", "PgDn"],
                 ["ABC", "\u{2190}", "\u{2191}", "\u{2193}", "\u{2192}", "Enter"],
             ]
         }
         return [
-            keys(1...6),
-            keys(7...12),
             keys(13...18),
             keys(19...24),
+            keys(1...6),
+            keys(7...12),
             ["ABC", "Tab", "FldExit", "Reset", "PgUp", "PgDn", "Enter"],
         ]
     }

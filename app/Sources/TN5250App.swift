@@ -721,7 +721,7 @@ struct StatusBar: View {
 }
 
 /// The keys a 5250 needs and a keyboard for letters does not have. Where two rows of twelve
-/// fit and there is height for them (an iPad), a panel: F1 to F12, F13 to F24 and one row of
+/// fit and there is height for them (an iPad), a panel: F13 to F24, F1 to F12 and one row of
 /// the other keys, every key in sight. Otherwise one row: the keyboard key and the Fn switch
 /// stay put, the rest scrolls; Fn changes the row between the other keys and F1 to F24.
 struct KeyBar: View {
@@ -774,12 +774,12 @@ struct KeyBar: View {
         VStack(spacing: KeyBar.panelGap) {
             if functionKeys {
                 HStack(spacing: 5) {
-                    ForEach(1...12, id: \.self) { n in
+                    ForEach(13...24, id: \.self) { n in
                         panelKey("F\(n)") { model.pressPF(n) }
                     }
                 }
                 HStack(spacing: 5) {
-                    ForEach(13...24, id: \.self) { n in
+                    ForEach(1...12, id: \.self) { n in
                         panelKey("F\(n)") { model.pressPF(n) }
                     }
                 }
