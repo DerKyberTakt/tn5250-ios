@@ -42,23 +42,20 @@ final class TerminalCanvas: UIView, UIKeyInput {
     private var heldWord: ClosedRange<Int>?
     private var editMenu: UIEditMenuInteraction?
 
-    /// The app's own keyboard; nil = the keyboard of iOS.
-    var ownKeyboard: TerminalKeyboard? {
+    /// One of the app's own keyboards serves this view. It stands in the session (see
+    /// KeyboardDock), not in the place of the keyboard of iOS: iOS is given an empty input
+    /// view and shows none. (As input views the app's keyboards were not exchanged for one
+    /// another on iOS 27 when the device was turned, nor for the empty view.)
+    var appKeyboard = false {
         didSet {
-            if ownKeyboard !== oldValue {
-                reloadInputViews()
-                // The keyboard that was replaced gives up its keys once it has left the screen.
-                if let old = oldValue {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { old.retire() }
-                }
-            }
+            if appKeyboard != oldValue { refreshInput() }
         }
     }
-    override var inputView: UIView? { return softKeyboardHidden ? emptyInput : ownKeyboard }
+    override var inputView: UIView? { return softKeyboardHidden || appKeyboard ? emptyInput : nil }
 
-    /// What stands in place of a keyboard while it is hidden: nothing, no height.
+    /// What stands in place of the keyboard of iOS: nothing, no height.
     private let emptyInput = UIView(frame: .zero)
-    /// The keys of the shortcut bar above the keyboard, kept while the keyboard is hidden.
+    /// The keys of the shortcut bar above the keyboard, kept while there is no keyboard of iOS.
     private var shortcutGroups: ([UIBarButtonItemGroup], [UIBarButtonItemGroup])?
 
     /// The keyboard on the screen is hidden (the Keyboard key of the key bar, or a keyboard is
@@ -67,61 +64,31 @@ final class TerminalCanvas: UIView, UIKeyInput {
     /// or is not drawn on the screen.
     var softKeyboardHidden = false {
         didSet {
-            if softKeyboardHidden == oldValue { return }
-            let item = inputAssistantItem
-            if softKeyboardHidden {
-                shortcutGroups = (item.leadingBarButtonGroups, item.trailingBarButtonGroups)
-                item.leadingBarButtonGroups = []
-                item.trailingBarButtonGroups = []
-            } else if let groups = shortcutGroups {
-                item.leadingBarButtonGroups = groups.0
-                item.trailingBarButtonGroups = groups.1
-                shortcutGroups = nil
-            }
-            exchangeInputView()
+            if softKeyboardHidden != oldValue { refreshInput() }
         }
     }
 
-    /// iOS asks for the input view again. In place of one of the app's keyboards it does
-    /// not take the empty view on reloadInputViews(): the keyboard stayed on the screen
-    /// (seen on iOS 27; in place of its own keyboard it takes it). The view then lets go of
-    /// the keys and takes them again at once, so iOS starts afresh; the way back is made
-    /// the same way.
-    private func exchangeInputView() {
-        if ownKeyboard != nil && isFirstResponder {
-            UIView.performWithoutAnimation {
-                _ = resignFirstResponder()
-                _ = becomeFirstResponder()
+    /// iOS asks for the input view again; without a keyboard of iOS its shortcut bar goes too.
+    private func refreshInput() {
+        let item = inputAssistantItem
+        if softKeyboardHidden || appKeyboard {
+            if shortcutGroups == nil {
+                shortcutGroups = (item.leadingBarButtonGroups, item.trailingBarButtonGroups)
+                item.leadingBarButtonGroups = []
+                item.trailingBarButtonGroups = []
             }
-        } else {
-            reloadInputViews()
+        } else if let groups = shortcutGroups {
+            item.leadingBarButtonGroups = groups.0
+            item.trailingBarButtonGroups = groups.1
+            shortcutGroups = nil
         }
+        reloadInputViews()
     }
 
     /// The session can take keys (a connection, no sheet in front, nothing else with the
     /// keyboard). Without it this view does not become first responder, whoever asks: a tap,
     /// or iOS bringing the keyboard back after the device was turned.
     var wantsKeyboard = true
-
-    /// The room the app's keyboard has here: the size classes of this view decide, not the
-    /// kind of device. A keyboard on its side is told the space under it the system keeps.
-    private var keyboardShape: TerminalKeyboard.Shape {
-        return TerminalKeyboard.Shape.of(traitCollection)
-    }
-
-    private var keyboardInset: CGFloat {
-        return keyboardShape == .side ? (window?.safeAreaInsets.bottom ?? 0) : 0
-    }
-
-    /// One of the app's keyboards for this view, as its room is now.
-    func makeKeyboard(_ kind: KeyboardLayout) -> TerminalKeyboard {
-        let board = TerminalKeyboard(kind: kind, shape: keyboardShape, inset: keyboardInset)
-        board.target = self
-        board.onAction = { [weak self] action in self?.onAction?(action) }
-        board.onPF = { [weak self] number in self?.onPF?(number) }
-        board.onReplace = { [weak self] next in self?.ownKeyboard = next }
-        return board
-    }
 
     /// Zoom and position changed by the fingers (kept by the session, so a tab keeps its view).
     var onViewChange: ((CGFloat, CGPoint) -> Void)?
@@ -141,8 +108,6 @@ final class TerminalCanvas: UIView, UIKeyInput {
     /// Follows the top of the keyboard and its key bar (the keyboard layout guide), so the
     /// view knows how much of itself they cover.
     private let keyboardEdge = UIView()
-    /// The size the view had when it was last laid out.
-    private var laidOut = CGSize.zero
 
     /// The height of the view that the keyboard and its key bar leave free. The layout
     /// around the view normally ends above them already; where it does not (an iPhone on
@@ -273,8 +238,14 @@ final class TerminalCanvas: UIView, UIKeyInput {
         let safe = window?.safeAreaInsets ?? .zero
         let frame = convert(bounds, to: nil)
         // The top of the keyboard as the system's guide has it, and the keys of the app's own.
-        let guide = TerminalCanvas.keyboardTop
-        let keys = ownKeyboard?.keysFrame ?? .zero
+        var guide = TerminalCanvas.keyboardTop
+        if guide <= 0, let height = window?.bounds.height {
+            // No word from the system about its keyboard (seen on iOS 27 at the first show):
+            // where the keyboard layout guide has its top.
+            let edge = keyboardEdge.convert(keyboardEdge.bounds, to: nil).maxY
+            if edge > 40 && edge < height - 60 { guide = edge }
+        }
+        let keys = TerminalKeyboard.onScreen?.keysFrame ?? .zero
         return String(format: "rows=%d;of=%d;cellH=%.1f;cellW=%.1f;stretch=%.2f;visible=%.1f;top=%.1f;height=%.1f;safe=%.1f,%.1f,%.1f,%.1f;guide=%.1f;keys=%.1f,%.1f,%.1f,%.1f;boards=%d",
                       rows, state.rows, Double(m.cellH), Double(m.cellW), Double(m.stretch), Double(visibleHeight),
                       Double(frame.minY), Double(frame.height),
@@ -375,38 +346,6 @@ final class TerminalCanvas: UIView, UIKeyInput {
         revealCursor(notify: false)
         clampPan()
         setNeedsDisplay()
-        // The room changed (the device was turned, the window resized): the app's keyboard for it.
-        fitKeyboard()
-        // On iOS 27 the keyboard of an upright iPhone stayed after the turn: the view had its
-        // new size before its size classes said so. Looked at once more when things settled.
-        if bounds.size != laidOut {
-            laidOut = bounds.size
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.fitKeyboard() }
-        }
-    }
-
-    override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
-        super.traitCollectionDidChange(previousTraitCollection)
-        fitKeyboard()
-    }
-
-    /// The app's keyboard is exchanged for one made for the room the view has now, when the
-    /// one it has was made for another.
-    func fitKeyboard() {
-        if keyboardFits == false {
-            DispatchQueue.main.async { [weak self] in self?.matchKeyboard() }
-        }
-    }
-
-    /// The app's keyboard was made for the room this view has now (nil: the keyboard of iOS).
-    private var keyboardFits: Bool? {
-        guard let board = ownKeyboard, window != nil else { return nil }
-        return board.shape == keyboardShape && abs(board.inset - keyboardInset) < 0.5
-    }
-
-    private func matchKeyboard() {
-        guard let board = ownKeyboard, keyboardFits == false else { return }
-        ownKeyboard = board.copy(shape: keyboardShape, inset: keyboardInset)
     }
 
     // MARK: drawing
@@ -891,11 +830,7 @@ struct TerminalView: UIViewRepresentable {
 
     func updateUIView(_ view: TerminalCanvas, context: Context) {
         TestPulse.hit("update")
-        if keyboard == .system {
-            if view.ownKeyboard != nil { view.ownKeyboard = nil }
-        } else if view.ownKeyboard?.kind != keyboard {
-            view.ownKeyboard = view.makeKeyboard(keyboard)
-        }
+        view.appKeyboard = keyboard != .system
         view.style = model.profile.style
         view.state = model.screen
         view.front = front
@@ -906,7 +841,6 @@ struct TerminalView: UIViewRepresentable {
         if view.findQuery != find { view.findQuery = find }
         if view.findCurrent != findIndex { view.findCurrent = findIndex }
         DispatchQueue.main.async {
-            view.fitKeyboard()
             if acceptKeys && !view.isFirstResponder {
                 view.becomeFirstResponder()
             } else if !acceptKeys && view.isFirstResponder {

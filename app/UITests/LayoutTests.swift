@@ -270,7 +270,12 @@ final class LayoutTests: XCTestCase {
         let guide = number(info["guide"])
         let keysBox = (info["keys"] ?? "").split(separator: ",").map { CGFloat(Double($0) ?? 0) }
         let ownKeys = keysBox.count == 4 && keysBox[2] > 0 ? CGRect(x: keysBox[0], y: keysBox[1], width: keysBox[2], height: keysBox[3]) : nil
-        let keyboardTop: CGFloat? = guide > 0 && guide < screen.height - 60 ? guide : nil
+        // One of the app's keyboards stands in the session: it starts 6 pt above its keys.
+        var keyboardTop: CGFloat? = guide > 0 && guide < screen.height - 60 ? guide : nil
+        if let box = ownKeys { keyboardTop = box.minY - 6 }
+        if !keyboard && (ownKeys != nil || keyboardTop != nil) {
+            found.append("the keyboard is still on the screen")
+        }
 
         if shownBar.isEmpty {
             found.append("no key bar")
@@ -285,7 +290,10 @@ final class LayoutTests: XCTestCase {
             found.append(String(format: "the first key of the bar (%@) starts at %.0f, the safe area at %.0f", first.id, Double(first.frame.minX), Double(safeLeft)))
         }
         // (The Fn key of a keyboard on its side stands in the margin on purpose.)
-        if let box = ownKeys, box.minX < safeLeft - 1 || box.maxX > screen.width - safeRight + 1 {
+        // The closed foldable iPhone keeps a column on the right of an upright window for its
+        // clock; a keyboard reaches under it, the keyboard of iOS too.
+        let column = safeLeft < 1 && safeRight >= 50 && screen.height > screen.width
+        if let box = ownKeys, !column, box.minX < safeLeft - 1 || box.maxX > screen.width - safeRight + 1 {
             found.append(String(format: "the keys of the keyboard reach from %.0f to %.0f, the safe area from %.0f to %.0f",
                                 Double(box.minX), Double(box.maxX), Double(safeLeft), Double(screen.width - safeRight)))
         }

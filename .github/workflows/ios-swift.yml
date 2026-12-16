@@ -109,7 +109,8 @@ jobs:
             -destination "platform=iOS Simulator,id=$dev" -derivedDataPath dd ARCHS=arm64 ONLY_ACTIVE_ARCH=NO \
             CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO -resultBundlePath layout.xcresult test > test.log 2>&1 || true
           # What the app wrote about itself: sizes, and how busy it was (see TestPulse).
-          xcrun simctl spawn "$dev" log show --last 9m --style compact --predicate 'process == "TN5250"' 2>/dev/null | grep -E 'PULSE|SIZES' | tail -n 500 > "shots/pulse-$NAME.txt" || true
+          data=$(xcrun simctl get_app_container "$dev" "$BUNDLE_ID" data 2>/dev/null || true)
+          if [ -n "$data" ]; then cp "$data/Documents/uitest-log.txt" "shots/pulse-$NAME.txt" 2>/dev/null || true; fi
           grep -E 'error:|\.swift:[0-9]+: error|BUILD FAILED|TEST (SUCCEEDED|FAILED)|Test Case' test.log | head -n 40 || true
           # Pictures that could not be written from the simulator come out of the result bundle.
           if ! ls shots/*.png > /dev/null 2>&1; then
@@ -179,6 +180,9 @@ jobs:
       - name: Pictures of every screen on an iPad and an iPhone simulator
         # The app is started once per picture with test variables (see RootView and
         # OnboardingView). The session picture connects to PUB400.COM without signing on.
+        env:
+          # Pictures of this device only while a round is about it; empty = every device.
+          ONLY: duo
         run: |
           mkdir -p shots
           app=dd/Build/Products/Debug-iphonesimulator/TN5250.app
@@ -194,6 +198,7 @@ jobs:
           }
           device() { # device <name> <pattern>
             name="$1"
+            if [ -n "${ONLY:-}" ] && [ "$1" != "$ONLY" ]; then return 1; fi
             dev=$(grep -E "$2" shots/devices.txt | head -n 1 | grep -oE '[A-F0-9]{8}-[A-F0-9-]{27}')
             if [ -z "$dev" ]; then echo "::warning::no simulator matches $2"; return 1; fi
             echo "$name: $(grep "$dev" shots/devices.txt)"
@@ -203,6 +208,8 @@ jobs:
           }
           finish() {
             xcrun simctl spawn "$dev" log show --last 3m --style compact               --predicate 'process == "TN5250"' > "shots/$name-log.txt" 2>&1 || true
+            data=$(xcrun simctl get_app_container "$dev" "$BUNDLE_ID" data 2>/dev/null || true)
+            if [ -n "$data" ]; then cp "$data/Documents/uitest-log.txt" "shots/$name-sizes.txt" 2>/dev/null || true; fi
             xcrun simctl shutdown "$dev" || true
           }
           # The foldable iPhone, as the simulator starts it (closed or open: see the size line

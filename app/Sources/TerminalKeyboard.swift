@@ -8,10 +8,11 @@ import UIKit
 /// its side the Fn key turns the number row into F13 to F24 above F1 to F12 instead, and
 /// stands in the margin beside the keys where the display leaves one.
 ///
-/// A keyboard has one height for as long as it lives. When the room changes (the device is
-/// turned, the function rows come in), `copy` makes its successor and `onReplace` hands it to
-/// the view that has the keys.
-final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
+/// The keyboard stands at the foot of the session (KeyboardDock), not in the place of the
+/// keyboard of iOS: the session decides when it shows and how tall it is, and nothing of
+/// iOS is drawn around its keys. When the room changes (the device is turned, the function
+/// rows come in), `copy` makes its successor and `onReplace` hands it to the dock.
+final class TerminalKeyboard: UIView {
     /// The room a keyboard has: it follows the size classes of the session's view, never
     /// the kind of device.
     enum Shape {
@@ -45,6 +46,12 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
     let inset: CGFloat
     /// On its side: the number row gave way to F13 to F24 above F1 to F12.
     let functionRows: Bool
+    /// The keys use the whole width of the view, not only its safe area: on the closed
+    /// foldable iPhone they reach under the column the system keeps on the right, as the
+    /// keys of iOS do.
+    let spanning: Bool
+    /// The keyboard that is on the screen (the layout test asks where its keys are).
+    private(set) static weak var onScreen: TerminalKeyboard?
 
     private enum Page { case letters, symbols, functions }
     private enum Shift { case off, once, locked }
@@ -79,8 +86,6 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
     /// The Fn key stands in the margin left of the keys (beside the island or the notch).
     private var marginKey = false
 
-    var enableInputClicksWhenVisible: Bool { return true }
-
     /// How many keyboards have their keys (the layout test watches that replaced ones give
     /// theirs up).
     private(set) static var alive = 0
@@ -111,6 +116,16 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
         return window == nil ? nil : rows.convert(rows.bounds, to: nil)
     }
 
+    /// The height of a keyboard at the foot of a session, above the space the system keeps
+    /// at the bottom of the window.
+    static func dockHeight(shape: Shape, functionRows: Bool) -> CGFloat {
+        switch shape {
+        case .roomy: return 266
+        case .upright: return 222
+        case .side: return height(shape: .side, inset: 0, functionRows: functionRows)
+        }
+    }
+
     static func height(shape: Shape, inset: CGFloat, functionRows: Bool) -> CGFloat {
         switch shape {
         case .roomy: return 286
@@ -121,18 +136,21 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
         }
     }
 
-    init(kind: KeyboardLayout = .classic, shape: Shape = .upright, inset: CGFloat = 0, functionRows: Bool = false) {
+    init(kind: KeyboardLayout = .classic, shape: Shape = .upright, inset: CGFloat = 0, functionRows: Bool = false,
+         spanning: Bool = false) {
         let withRows = functionRows && shape == .side && kind == .function
         let below = shape == .side ? inset : 0
         self.kind = kind
         self.shape = shape
         self.inset = below
         self.functionRows = withRows
+        self.spanning = spanning
         let height = TerminalKeyboard.height(shape: shape, inset: below, functionRows: withRows)
-        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: height), inputViewStyle: .keyboard)
+        super.init(frame: CGRect(x: 0, y: 0, width: 320, height: height))
         TerminalKeyboard.alive += 1
         autoresizingMask = [.flexibleWidth]
-        allowsSelfSizing = false
+        // The colour of the key bar above it: bar and keyboard are one surface.
+        backgroundColor = UIColor(white: 0.08, alpha: 1)
         clipsToBounds = true
         rows.axis = .vertical
         rows.spacing = shape == .roomy ? 8 : (shape == .side ? TerminalKeyboard.sideGap : 6)
@@ -141,13 +159,15 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
         addSubview(rows)
         // The keys stay inside the safe area on both sides, in the middle of it.
         let safe = safeAreaLayoutGuide
-        let fill = rows.widthAnchor.constraint(equalTo: safe.widthAnchor, constant: -8)
+        let across = spanning ? widthAnchor : safe.widthAnchor
+        let middle = spanning ? centerXAnchor : safe.centerXAnchor
+        let fill = rows.widthAnchor.constraint(equalTo: across, constant: -8)
         fill.priority = .defaultHigh
         var constraints = [
             rows.topAnchor.constraint(equalTo: topAnchor, constant: shape == .side ? TerminalKeyboard.sideTop : 6),
             rows.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -4),
-            rows.centerXAnchor.constraint(equalTo: safe.centerXAnchor),
-            rows.widthAnchor.constraint(lessThanOrEqualTo: safe.widthAnchor, constant: -8),
+            rows.centerXAnchor.constraint(equalTo: middle),
+            rows.widthAnchor.constraint(lessThanOrEqualTo: across, constant: -8),
             fill,
         ]
         if shape == .side {
@@ -193,7 +213,8 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
             withRows = false
             nextPage = .functions
         }
-        let next = TerminalKeyboard(kind: kind, shape: to, inset: nextInset ?? inset, functionRows: withRows)
+        let next = TerminalKeyboard(kind: kind, shape: to, inset: nextInset ?? inset, functionRows: withRows,
+                                    spanning: spanning)
         next.target = target
         next.onAction = onAction
         next.onPF = onPF
@@ -202,6 +223,15 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
         next.shift = shift
         next.rebuild()
         return next
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil {
+            TerminalKeyboard.onScreen = self
+        } else if TerminalKeyboard.onScreen === self {
+            TerminalKeyboard.onScreen = nil
+        }
     }
 
     override func layoutSubviews() {
@@ -398,7 +428,6 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
     // MARK: keys
 
     private func tap(_ key: Key) {
-        UIDevice.current.playInputClick()
         Haptics.key()
         if let output = key.output {
             let upper = page == .letters && shift != .off
@@ -447,7 +476,6 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
     }
 
     private func startRepeat() {
-        UIDevice.current.playInputClick()
         Haptics.key()
         target?.deleteBackward()
         repeatTimer?.invalidate()
@@ -463,5 +491,85 @@ final class TerminalKeyboard: UIInputView, UIInputViewAudioFeedback {
     private func stopRepeat() {
         repeatTimer?.invalidate()
         repeatTimer = nil
+    }
+}
+
+/// Takes what a keyboard types to the session.
+final class KeyboardSink: NSObject, UIKeyInput {
+    weak var model: TerminalModel?
+
+    var hasText: Bool { return true }
+
+    func insertText(_ text: String) {
+        model?.type(text)
+    }
+
+    func deleteBackward() {
+        model?.press("backspace")
+    }
+}
+
+/// Holds the app's keyboard at the foot of a session: one keyboard at a time, exchanged for
+/// its successor when the room or the kind changes, or its function rows come and go.
+final class KeyboardDockView: UIView {
+    private var board: TerminalKeyboard?
+    private let sink = KeyboardSink()
+    private weak var model: TerminalModel?
+    /// The keyboard on show has the two rows of function keys (it is taller then).
+    var onRows: ((Bool) -> Void)?
+
+    func show(kind: KeyboardLayout, shape: TerminalKeyboard.Shape, spanning: Bool, model: TerminalModel) {
+        self.model = model
+        sink.model = model
+        if let now = board, now.kind == kind, now.shape == shape, now.spanning == spanning { return }
+        if let now = board, now.kind == kind, now.spanning == spanning {
+            // The same keyboard for another room: its page and its shift go along.
+            install(now.copy(shape: shape, inset: 0))
+        } else {
+            install(TerminalKeyboard(kind: kind, shape: shape, spanning: spanning))
+        }
+    }
+
+    private func install(_ next: TerminalKeyboard) {
+        let old = board
+        board = next
+        next.target = sink
+        next.onAction = { [weak self] action in self?.model?.press(action) }
+        next.onPF = { [weak self] number in self?.model?.pressPF(number) }
+        next.onReplace = { [weak self] successor in self?.install(successor) }
+        next.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(next)
+        NSLayoutConstraint.activate([
+            next.leadingAnchor.constraint(equalTo: leadingAnchor),
+            next.trailingAnchor.constraint(equalTo: trailingAnchor),
+            next.topAnchor.constraint(equalTo: topAnchor),
+            next.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        old?.removeFromSuperview()
+        old?.retire()
+        let rows = next.functionRows
+        DispatchQueue.main.async { [weak self] in self?.onRows?(rows) }
+    }
+}
+
+/// The app's keyboard as a part of a session (SwiftUI wrapper of the dock).
+struct KeyboardDock: UIViewRepresentable {
+    let model: TerminalModel
+    let kind: KeyboardLayout
+    let shape: TerminalKeyboard.Shape
+    var spanning = false
+    /// The keyboard has its two rows of function keys: the session gives it the height.
+    @Binding var functionRows: Bool
+
+    func makeUIView(context: Context) -> KeyboardDockView {
+        return KeyboardDockView(frame: .zero)
+    }
+
+    func updateUIView(_ view: KeyboardDockView, context: Context) {
+        let rows = $functionRows
+        view.onRows = { now in
+            if rows.wrappedValue != now { rows.wrappedValue = now }
+        }
+        view.show(kind: kind, shape: shape, spanning: spanning, model: model)
     }
 }

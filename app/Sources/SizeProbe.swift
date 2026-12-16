@@ -91,7 +91,7 @@ private final class SizeProbeView: UIView {
         }
         if line == last { return }
         last = line
-        NSLog("%@", line)
+        TestLog.write(line)
     }
 }
 
@@ -113,7 +113,34 @@ enum TestPulse {
             if counts.isEmpty { return }
             let line = counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
             counts.removeAll()
-            NSLog("%@", "PULSE " + line)
+            TestLog.write("PULSE " + line)
+        }
+    }
+}
+
+/// Test runs in CI only (any TN5250_UITEST_ variable): the lines the app writes about itself
+/// also go to uitest-log.txt in its documents, where the build machine picks them up. The
+/// log of a simulator comes back there without the text of its messages.
+enum TestLog {
+    static let on = ProcessInfo.processInfo.environment.keys.contains { $0.hasPrefix("TN5250_UITEST_") }
+    private static let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first?
+        .appendingPathComponent("uitest-log.txt")
+    private static let clock: DateFormatter = {
+        let format = DateFormatter()
+        format.dateFormat = "HH:mm:ss.SSS"
+        return format
+    }()
+
+    static func write(_ line: String) {
+        NSLog("%@", line)
+        guard on, let file = file else { return }
+        guard let data = (clock.string(from: Date()) + " " + line + "\n").data(using: .utf8) else { return }
+        if let handle = try? FileHandle(forWritingTo: file) {
+            handle.seekToEndOfFile()
+            handle.write(data)
+            handle.closeFile()
+        } else {
+            try? data.write(to: file)
         }
     }
 }

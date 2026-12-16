@@ -272,7 +272,22 @@ struct SessionContainer: View {
                     .id(model.id)
             }
         }
-        .background(Color.black.ignoresSafeArea())
+        .background(backdrop.ignoresSafeArea())
+    }
+
+    /// What shows around the sessions. On the closed foldable iPhone the system keeps a
+    /// column on the right for its clock: it takes the colour of the screen in front, so the
+    /// session and the column are one surface. A dark screen only: the clock is white.
+    private var backdrop: Color {
+        guard posture.sideColumn(tall: heightClass == .regular), let model = sessions.active else { return .black }
+        let color = Palette.of(model.profile.style).background
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var alpha: CGFloat = 0
+        color.getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        let light = 0.299 * red + 0.587 * green + 0.114 * blue
+        return light < 0.4 ? Color(uiColor: color) : .black
     }
 }
 
@@ -488,6 +503,8 @@ struct SessionView: View {
     @State private var hardwareKeyboard = SessionView.keyboardAttached()
     /// The function key strip of an attached keyboard is folded away.
     @State private var stripMinimised = false
+    /// The app's keyboard on its side shows its two rows of function keys (it is taller then).
+    @State private var keyboardRows = false
 
     /// In a test run the answer is no: the key events of the test look like a keyboard.
     private static func keyboardAttached() -> Bool {
@@ -515,6 +532,30 @@ struct SessionView: View {
         return keysLive && showKeyboard && !stripShown
     }
 
+    /// One of the app's own keyboards stands at the foot of the session.
+    private var dockUp: Bool {
+        return store.keyboardLayout != .system && keyboardUp && !hardwareKeyboard
+    }
+
+    /// The room the app's keyboard has: the size classes decide, not the kind of device.
+    private var keyboardShape: TerminalKeyboard.Shape {
+        if heightClass == .compact { return .side }
+        return sizeClass == .regular ? .roomy : .upright
+    }
+
+    /// The app's keyboard below the key bar. Its keys stay inside the safe area on both
+    /// sides (on the closed foldable iPhone they reach under the column on the right); its
+    /// colour goes on to the edges and the bottom of the window.
+    private var keyboardDock: some View {
+        let column = posture.sideColumn(tall: heightClass == .regular)
+        let rows = keyboardRows && keyboardShape == .side && store.keyboardLayout == .function
+        return KeyboardDock(model: model, kind: store.keyboardLayout, shape: keyboardShape, spanning: column,
+                            functionRows: $keyboardRows)
+            .frame(height: TerminalKeyboard.dockHeight(shape: keyboardShape, functionRows: rows))
+            .ignoresSafeArea(.container, edges: .horizontal)
+            .background(AppColors.bar.ignoresSafeArea(.container, edges: [.horizontal, .bottom]))
+    }
+
     /// The keyboard on the screen is the app's own with function keys (no keyboard attached).
     private var ownFunctionKeys: Bool {
         return store.keyboardLayout == .function && keyboardUp && !hardwareKeyboard
@@ -532,6 +573,12 @@ struct SessionView: View {
     /// line and the tabs of the sessions step aside until the keyboard is hidden.
     private var tight: Bool {
         return heightClass == .compact && keyboardUp && !hardwareKeyboard
+    }
+
+    /// On the closed foldable iPhone the status line and the keys reach across under the
+    /// column the system keeps on the right; the 5250 screen itself stays clear of it.
+    private var sideEdges: Edge.Set {
+        return posture.sideColumn(tall: heightClass == .regular) ? .trailing : []
     }
 
     private var keyBar: some View {
@@ -570,14 +617,20 @@ struct SessionView: View {
             .opacity(front ? 1 : 0.78)
             if !tight {
                 StatusBar(model: model)
+                    .ignoresSafeArea(.container, edges: sideEdges)
             }
             // The key bar is part of the session: the layout ends above the keyboard, so the
             // bar stands on top of it, or at the bottom when the keyboard is hidden.
             if front {
                 if stripShown {
                     FunctionStrip(model: model, minimised: $stripMinimised)
+                        .ignoresSafeArea(.container, edges: sideEdges)
                 } else {
                     keyBar
+                        .ignoresSafeArea(.container, edges: sideEdges)
+                }
+                if dockUp {
+                    keyboardDock
                 }
             }
         }

@@ -28,6 +28,16 @@ final class DeskPosture: ObservableObject {
     /// The fold in the coordinates of the window; nil on a device without one, and while the
     /// device is fully open.
     @Published var fold: CGRect?
+    /// The width of the column the system keeps free on the right of the window (the closed
+    /// foldable iPhone has its clock and its camera there); 0 where there is none.
+    @Published var column: CGFloat = 0
+
+    /// The window has that column and is upright: the status line and the keys of a session
+    /// reach across under it (below the clock it is free), and it takes the colour of the
+    /// screen. An iPhone on its side has its camera at the side too, but little height.
+    func sideColumn(tall: Bool) -> Bool {
+        return tall && column >= 50
+    }
 
     /// TN5250_UITEST_RETRO shows the desk on any device (pictures in CI).
     static let forced = ProcessInfo.processInfo.environment["TN5250_UITEST_RETRO"] != nil
@@ -110,8 +120,13 @@ final class FoldProbeView: UIView {
         read()
     }
 
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        read()
+    }
+
     private func read() {
-        guard window != nil else { return }
+        guard let window = window else { return }
         TestPulse.hit("fold")
         var found: CGRect?
         if #available(iOS 27.1, *) {
@@ -121,10 +136,14 @@ final class FoldProbeView: UIView {
                 found = convert(region.frame, to: nil)
             }
         }
-        if found == posture?.fold { return }
+        let insets = window.safeAreaInsets
+        let side = insets.left < 1 ? insets.right : 0
+        if found == posture?.fold && side == posture?.column { return }
         let next = found
         DispatchQueue.main.async { [weak self] in
-            self?.posture?.fold = next
+            guard let posture = self?.posture else { return }
+            if posture.fold != next { posture.fold = next }
+            if posture.column != side { posture.column = side }
         }
     }
 }
