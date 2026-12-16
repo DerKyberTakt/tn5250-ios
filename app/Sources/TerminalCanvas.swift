@@ -239,7 +239,7 @@ final class TerminalCanvas: UIView, UIKeyInput {
         let frame = convert(bounds, to: nil)
         // The top of the keyboard as the system's guide has it, and the keys of the app's own.
         var guide = TerminalCanvas.keyboardTop
-        if guide <= 0, let height = window?.bounds.height {
+        if guide <= 0, !softKeyboardHidden, !appKeyboard, let height = window?.bounds.height {
             // No word from the system about its keyboard (seen on iOS 27 at the first show):
             // where the keyboard layout guide has its top.
             let edge = keyboardEdge.convert(keyboardEdge.bounds, to: nil).maxY

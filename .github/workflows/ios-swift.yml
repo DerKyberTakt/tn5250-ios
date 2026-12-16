@@ -194,7 +194,7 @@ jobs:
             label="$1"; pause="$2"; shift 2
             env "$@" xcrun simctl launch --terminate-running-process "$dev" "$BUNDLE_ID" > /dev/null || echo "::warning::launch failed for $name-$label"
             sleep "$pause"
-            xcrun simctl io "$dev" screenshot "shots/$name-$label.png" > /dev/null 2>&1 || true
+            xcrun simctl io "$dev" screenshot "shots/$name-$label.png" > /dev/null 2>> "shots/$name-shot-errors.txt" || true
           }
           device() { # device <name> <pattern>
             name="$1"
@@ -230,6 +230,9 @@ jobs:
             xcrun simctl help > shots/simctl-help.txt 2>&1 || true
             xcrun simctl ui "$dev" >> shots/simctl-help.txt 2>&1 || true
             xcrun simctl io "$dev" enumerate >> shots/simctl-help.txt 2>&1 || true
+            xcrun simctl help io >> shots/simctl-help.txt 2>&1 || true
+            xcrun simctl io "$dev" screenshot --display=internal shots/duo-display-internal.png >> shots/simctl-help.txt 2>&1 || true
+            xcrun simctl io "$dev" screenshot --display=external shots/duo-display-external.png >> shots/simctl-help.txt 2>&1 || true
             finish
           fi
           if device ipad 'iPad (Pro|Air)'; then
