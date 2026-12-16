@@ -31,6 +31,8 @@ final class DeskPosture: ObservableObject {
     /// The width of the column the system keeps free on the right of the window (the closed
     /// foldable iPhone has its clock and its camera there); 0 where there is none.
     @Published var column: CGFloat = 0
+    /// The size of the window, in points.
+    @Published var window = CGSize.zero
 
     /// The window has that column and is upright: the status line and the keys of a session
     /// reach across under it (below the clock it is free), and it takes the colour of the
@@ -138,12 +140,14 @@ final class FoldProbeView: UIView {
         }
         let insets = window.safeAreaInsets
         let side = insets.left < 1 ? insets.right : 0
-        if found == posture?.fold && side == posture?.column { return }
+        let size = window.bounds.size
+        if found == posture?.fold && side == posture?.column && size == posture?.window { return }
         let next = found
         DispatchQueue.main.async { [weak self] in
             guard let posture = self?.posture else { return }
             if posture.fold != next { posture.fold = next }
             if posture.column != side { posture.column = side }
+            if posture.window != size { posture.window = size }
         }
     }
 }

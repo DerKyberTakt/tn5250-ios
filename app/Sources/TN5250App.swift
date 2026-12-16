@@ -581,9 +581,17 @@ struct SessionView: View {
         return posture.sideColumn(tall: heightClass == .regular) ? .trailing : []
     }
 
+    /// A wide window with little height (the foldable iPhone open, lying on its long side:
+    /// 951 x 669 points): with a keyboard up, the keys above it are one row instead of the
+    /// panel of three, so the 5250 screen keeps its height.
+    private var shortWindow: Bool {
+        let height = posture.window.height
+        return height > 0 && height < 720 && heightClass == .regular && keyboardUp && !hardwareKeyboard
+    }
+
     private var keyBar: some View {
         KeyBar(model: model, showKeyboard: $showKeyboard, onScan: { showScanner = true }, onFind: openFind,
-               functionKeys: barFunctionKeys)
+               functionKeys: barFunctionKeys, oneRow: shortWindow)
             .environmentObject(store)
             .environmentObject(sessions)
     }
@@ -939,6 +947,8 @@ struct KeyBar: View {
     var onFind: () -> Void = {}
     /// F1 to F24 are in the bar (the session decides: see SessionView.barFunctionKeys).
     var functionKeys = true
+    /// One row even where the panel would fit (see SessionView.shortWindow).
+    var oneRow = false
     @Environment(\.verticalSizeClass) private var heightClass
     /// The row shows F1 to F24 instead of the other keys.
     @State private var showF = false
@@ -961,7 +971,7 @@ struct KeyBar: View {
 
     var body: some View {
         Group {
-            if low {
+            if low || oneRow {
                 rowBody
             } else {
                 ViewThatFits(in: .horizontal) {

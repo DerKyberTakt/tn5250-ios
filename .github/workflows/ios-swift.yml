@@ -194,10 +194,11 @@ jobs:
             label="$1"; pause="$2"; shift 2
             env "$@" xcrun simctl launch --terminate-running-process "$dev" "$BUNDLE_ID" > /dev/null || echo "::warning::launch failed for $name-$label"
             sleep "$pause"
-            xcrun simctl io "$dev" screenshot "shots/$name-$label.png" > /dev/null 2>> "shots/$name-shot-errors.txt" || true
+            xcrun simctl io "$dev" screenshot ${display:-} "shots/$name-$label.png" > /dev/null 2>> "shots/$name-shot-errors.txt" || true
           }
           device() { # device <name> <pattern>
             name="$1"
+            display=""
             if [ -n "${ONLY:-}" ] && [ "$1" != "$ONLY" ]; then return 1; fi
             dev=$(grep -E "$2" shots/devices.txt | head -n 1 | grep -oE '[A-F0-9]{8}-[A-F0-9-]{27}')
             if [ -z "$dev" ]; then echo "::warning::no simulator matches $2"; return 1; fi
@@ -215,6 +216,8 @@ jobs:
           # The foldable iPhone, as the simulator starts it (closed or open: see the size line
           # the app writes to its log, shots/duo-log.txt).
           if device duo 'iPhone Duo'; then
+            # Two screens: 1 is the one outside (the device closed), 3 the one inside.
+            display="--display=1"
             shot 7-home 5 SIMCTL_CHILD_TN5250_UITEST_SEED=1
             shot 7c-home-deck 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu,source,window SIMCTL_CHILD_TN5250_UITEST_HOME=lost
             shot 12-keyboard 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_KEYBOARD=1
@@ -230,9 +233,25 @@ jobs:
             xcrun simctl help > shots/simctl-help.txt 2>&1 || true
             xcrun simctl ui "$dev" >> shots/simctl-help.txt 2>&1 || true
             xcrun simctl io "$dev" enumerate >> shots/simctl-help.txt 2>&1 || true
-            xcrun simctl help io >> shots/simctl-help.txt 2>&1 || true
-            xcrun simctl io "$dev" screenshot --display=internal shots/duo-display-internal.png >> shots/simctl-help.txt 2>&1 || true
-            xcrun simctl io "$dev" screenshot --display=external shots/duo-display-external.png >> shots/simctl-help.txt 2>&1 || true
+            # The device open: simctl has no command for the fold, so the screen inside is
+            # switched on and the one outside off, and the same pictures are taken there.
+            # (A trial: whether the system then moves the app inside shows in the pictures
+            # and in the size lines of shots/duo-open-sizes.txt.)
+            xcrun simctl io "$dev" screenConfig --display=3 power on >> shots/duo-shot-errors.txt 2>&1 || true
+            xcrun simctl io "$dev" screenConfig --display=1 power off >> shots/duo-shot-errors.txt 2>&1 || true
+            sleep 4
+            xcrun simctl io "$dev" enumerate > shots/duo-open-screens.txt 2>&1 || true
+            name=duo-open
+            display="--display=3"
+            shot 7-home 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1
+            shot 7c-home-deck 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu,source,window SIMCTL_CHILD_TN5250_UITEST_HOME=lost
+            shot 10-session 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu
+            shot 12-keyboard 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_KEYBOARD=1
+            shot 12b-keyboard-fn 5 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_KEYBOARD=fn
+            shot 16-sql 6 SIMCTL_CHILD_TN5250_UITEST_TOOL=sql
+            shot 22-landscape 7 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_KEYBOARD=1 SIMCTL_CHILD_TN5250_UITEST_LANDSCAPE=1
+            shot 23-settings 6 SIMCTL_CHILD_TN5250_UITEST_SEED=1 SIMCTL_CHILD_TN5250_UITEST_SETTINGS=1
+            shot 26-retro 6 SIMCTL_CHILD_TN5250_UITEST_DEMO=menu SIMCTL_CHILD_TN5250_UITEST_RETRO=1
             finish
           fi
           if device ipad 'iPad (Pro|Air)'; then
