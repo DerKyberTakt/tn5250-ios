@@ -37,6 +37,10 @@ Free, without ads, accounts or telemetry.
 - Find on screen, searched again on every new screen.
 - A key bar with the 5250 keys that stands on top of the keyboard: one row on an iPhone (its Fn switch changes the row between the 5250 keys and F1 to F24), on an iPad a panel with F1 to F24 in two rows of twelve, also with a keyboard attached.
 - A choice of keyboards (Settings > Keyboard, each with a picture): the keyboard of iOS, or the app's own (English, US) with a number row and arrow keys, with or without an Fn key for the function keys. On an iPhone on its side the keyboard is low and kept to the middle; its Fn key stands in the margin beside the keys and turns the number row into F13 to F24 above F1 to F12.
+- The app's keyboards stand in the session, flush with the key bar, and follow the device when it is turned.
+- With a keyboard attached there is no keyboard on the screen, only a small strip with F13 to F24 above F1 to F12 that folds away (Settings > Keyboard).
+- Retro desk: a session as an old display station, the screen in a beige monitor with light scan lines above, a 122-key keyboard with F13 to F24 over F1 to F12 below. On a foldable iPhone it comes up when the phone stands half open; Settings > Keyboard > Retro desk turns it on everywhere, or off.
+- The foldable iPhone: closed, the column beside the clock takes the colour of the screen and the status line and the keys reach across under it; open, the app is built to use the whole inner display.
 - Connections in the order you give them: hold a row and drag it to its place. A row turns over to show its actions.
 - Settings in two columns: the pages in a list, the chosen page beside it (on an iPhone the list comes first).
 - Fill the width: the characters are widened so the screen reaches from edge to edge (per connection, on by default on an iPhone).
